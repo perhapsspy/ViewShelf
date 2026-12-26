@@ -6,13 +6,17 @@ const assert = require('node:assert');
 const fs = require('node:fs');
 const path = require('node:path');
 const root = path.join(__dirname, '..');
-const css = fs.readFileSync(path.join(root, 'src/styles.css'), 'utf8');
+// Windows checkouts may convert LF to CRLF (core.autocrlf); static
+// source assertions must not depend on checkout line endings.
+const readText = (file) =>
+  fs.readFileSync(file, 'utf8').replace(/\r\n/g, '\n');
+const css = readText(path.join(root, 'src/styles.css'), 'utf8');
 const moduleFiles = fs.readdirSync(path.join(root, 'src/js'))
   .filter((f) => f.endsWith('.js')).sort();
 const app = moduleFiles
-  .map((f) => fs.readFileSync(path.join(root, 'src/js', f), 'utf8'))
+  .map((f) => readText(path.join(root, 'src/js', f), 'utf8'))
   .join('\n');
-const html = fs.readFileSync(path.join(root, 'src/index.html'), 'utf8');
+const html = readText(path.join(root, 'src/index.html'), 'utf8');
 
 // Cursor: menu hiding must never hide the pointer; only the
 // fullscreen+idle class may.
@@ -126,9 +130,9 @@ assert.ok(html.includes('id="settingsShortcutTable"')
   && html.includes('id="helpShortcutTable"'), 'shortcut table shells');
 assert.ok(app.includes('renderShortcutTables'), 'shortcut tables rendered');
 {
-  const shortcutsSrc = fs.readFileSync(
+  const shortcutsSrc = readText(
     path.join(root, 'src/js/shortcuts.js'), 'utf8');
-  const controlsSrc = fs.readFileSync(
+  const controlsSrc = readText(
     path.join(root, 'src/js/controls.js'), 'utf8');
   // Every key the handler implements is documented (the self-review
   // found 11 undocumented: Ctrl+,, B, ., S, I, V, U, C, E, Shift+E,
@@ -166,8 +170,8 @@ assert.ok(app.includes('trimStrength: 24'), 'trimStrength default 24');
 console.log('frontend.test.js: all passed');
 
 // v1.3.2 security audit fixes.
-const bridge = fs.readFileSync(path.join(root, 'src/bridge.js'), 'utf8');
-const conf = JSON.parse(fs.readFileSync(
+const bridge = readText(path.join(root, 'src/bridge.js'), 'utf8');
+const conf = JSON.parse(readText(
   path.join(root, 'src-tauri/tauri.conf.json'), 'utf8'));
 assert.ok(!app.includes('innerHTML') && !bridge.includes('innerHTML'),
   'no innerHTML anywhere (DOM API only)');
@@ -231,7 +235,7 @@ assert.ok(html.includes('<script type="module" src="js/main.js"></script>'),
   'module entry point');
 assert.ok(!fs.existsSync(path.join(root, 'src/app.js')), 'app.js split away');
 for (const file of moduleFiles) {
-  const lines = fs.readFileSync(path.join(root, 'src/js', file), 'utf8')
+  const lines = readText(path.join(root, 'src/js', file), 'utf8')
     .split('\n').length;
   // i18n.js is string tables; it grows with every UI string.
   const cap = file === 'i18n.js' ? 1100 : 900;
@@ -280,8 +284,8 @@ console.log('frontend.test.js: v1.6.0 static checks passed');
 
 // v2.0.0 ViewShelf: i18n, delete UI, direction/boundary wiring.
 {
-  const bridgeText = fs.readFileSync(path.join(root, 'src/bridge.js'), 'utf8');
-  const coreText = fs.readFileSync(path.join(root, 'src/core.js'), 'utf8');
+  const bridgeText = readText(path.join(root, 'src/bridge.js'), 'utf8');
+  const coreText = readText(path.join(root, 'src/core.js'), 'utf8');
   assert.ok(html.includes('<title>ViewShelf</title>'), 'ViewShelf title');
   // No stale static version: placeholder until the backend reports.
   assert.ok(html.includes('ViewShelf <span id="appVersion">—</span>'),
@@ -417,7 +421,7 @@ console.log('frontend.test.js: v1.6.0 static checks passed');
 
 // v2.4.0: per-book settings overrides (global default < book row).
 {
-  const bridgeText = fs.readFileSync(path.join(root, 'src/bridge.js'), 'utf8');
+  const bridgeText = readText(path.join(root, 'src/bridge.js'), 'utf8');
   assert.ok(bridgeText.includes('getBookSettings')
     && bridgeText.includes('saveBookSettings')
     && bridgeText.includes('clearBookSettings'), 'book settings bridge');
@@ -1081,7 +1085,7 @@ console.log('frontend.test.js: v1.6.0 static checks passed');
 // wiring from v1.6.0 stays. Nothing may reference the update
 // channel (module, banner, setting, bridge commands) anymore.
 {
-  const read = (f) => fs.readFileSync(path.join(__dirname, '..', f), 'utf8');
+  const read = (f) => readText(path.join(__dirname, '..', f), 'utf8');
   assert.ok(!fs.existsSync(path.join(__dirname, '..', 'src/js/update.js')),
     'update module deleted');
   for (const f of ['src/js/main.js', 'src/js/state.js', 'src/js/settings.js',
@@ -1127,7 +1131,7 @@ console.log('frontend.test.js: v1.6.0 backend index tests passed');
   }
   for (const file of moduleFiles) {
     if (file === 'i18n.js') continue;
-    const text = fs.readFileSync(path.join(root, 'src/js', file), 'utf8');
+    const text = readText(path.join(root, 'src/js', file), 'utf8');
     for (const m of text.matchAll(/\bt\('([^']+)'/g)) {
       assert.ok(koKeys.has(m[1]), `${file} t() key ${m[1]}`);
     }
@@ -1903,10 +1907,10 @@ console.log('frontend.test.js: v1.6.0 backend index tests passed');
 // Self-review pass guards (frontend): extraction timer, settings
 // save race, glass blur, terminology, tooltips, Ctrl+, toggle.
 {
-  const pagesSrc = fs.readFileSync(path.join(root, 'src/js/pages.js'), 'utf8');
+  const pagesSrc = readText(path.join(root, 'src/js/pages.js'), 'utf8');
   assert.ok(pagesSrc.includes('finally(() => clearTimeout(timer))'),
     'extraction timeout timer cleared on settle');
-  const utilSrc = fs.readFileSync(path.join(root, 'src/js/util.js'), 'utf8');
+  const utilSrc = readText(path.join(root, 'src/js/util.js'), 'utf8');
   assert.ok(utilSrc.includes('saveQueue = saveQueue.then(run, run)'),
     'settings saves serialized');
   assert.ok(!css.includes('backdrop-filter: var('),
@@ -1931,12 +1935,12 @@ console.log('frontend.test.js: v1.6.0 backend index tests passed');
   }
   assert.ok(app.includes('confirmBtn.title = confirmLabel'),
     'delete confirm title mirrors label');
-  const controlsSrc = fs.readFileSync(
+  const controlsSrc = readText(
     path.join(root, 'src/js/controls.js'), 'utf8');
   assert.ok(controlsSrc.includes(
     "if (els.settingsPanel.classList.contains('hidden')) openSettings();"),
   'Ctrl+, toggles settings');
-  const bridgeSrc = fs.readFileSync(path.join(root, 'src/bridge.js'), 'utf8');
+  const bridgeSrc = readText(path.join(root, 'src/bridge.js'), 'utf8');
   assert.ok(bridgeSrc.includes('앱 초기화 실패 —'), 'bridge noun-form failure');
   assert.ok(!app.includes('menuText(') && !app.includes('tOr('),
     'dead i18n fallbacks removed');
@@ -1946,8 +1950,8 @@ console.log('frontend.test.js: v1.6.0 backend index tests passed');
 // v2.7.2 start screen: glass card, no duplicate open buttons,
 // 보던 것 strip, rail hidden without a list, glass rail/bar.
 {
-  const resume = fs.readFileSync(path.join(root, 'src/js/resume.js'), 'utf8');
-  const rail = fs.readFileSync(path.join(root, 'src/js/index-rail.js'), 'utf8');
+  const resume = readText(path.join(root, 'src/js/resume.js'), 'utf8');
+  const rail = readText(path.join(root, 'src/js/index-rail.js'), 'utf8');
   assert.ok(html.includes('start-card') && html.includes('id="startIcon"'),
     'start glass card with icon');
   assert.ok(!html.includes('emptyOpenBtn') && !html.includes('emptyOpenFileBtn'),
@@ -1964,9 +1968,9 @@ console.log('frontend.test.js: v1.6.0 backend index tests passed');
 // v2.7.3: 보던 것/최근 폴더 지우기·저장 끄기, 반투명 네비바,
 // 스크롤 인덱스 레일은 스크롤바 왼편.
 {
-  const resume = fs.readFileSync(path.join(root, 'src/js/resume.js'), 'utf8');
-  const recent = fs.readFileSync(path.join(root, 'src/js/recent.js'), 'utf8');
-  const settings = fs.readFileSync(path.join(root, 'src/js/settings.js'), 'utf8');
+  const resume = readText(path.join(root, 'src/js/resume.js'), 'utf8');
+  const recent = readText(path.join(root, 'src/js/recent.js'), 'utf8');
+  const settings = readText(path.join(root, 'src/js/settings.js'), 'utf8');
   assert.ok(resume.includes("t('recent.clearAll')")
     && resume.includes("t('recent.disableSave')"),
     'continue-viewing clear-all + turn-off on start screen');
@@ -1989,13 +1993,13 @@ console.log('frontend.test.js: v1.6.0 backend index tests passed');
 
 // Search debounce + frontend perf/security review guards.
 {
-  const controls = fs.readFileSync(
+  const controls = readText(
     path.join(root, 'src/js/controls.js'), 'utf8');
-  const librarySrc = fs.readFileSync(
+  const librarySrc = readText(
     path.join(root, 'src/js/library.js'), 'utf8');
-  const sortSrc = fs.readFileSync(
+  const sortSrc = readText(
     path.join(root, 'src/js/library-sort.js'), 'utf8');
-  const readerSrc = fs.readFileSync(
+  const readerSrc = readText(
     path.join(root, 'src/js/archive-contents.js'), 'utf8');
   // Typing debounced; programmatic paths stay immediate.
   assert.ok(controls.includes("setLibrarySearch(els.search.value, { typing: true })"),
@@ -2048,12 +2052,12 @@ console.log('frontend.test.js: v1.6.0 backend index tests passed');
     'list reserves floating bar height');
   assert.ok(css.includes('background: var(--glass-sheen), var(--glass)'),
     'glass sheen on bars');
-  const librarySrc = fs.readFileSync(
+  const librarySrc = readText(
     path.join(root, 'src/js/library.js'), 'utf8');
   assert.ok(librarySrc.includes('syncLibraryBarHeight')
     && librarySrc.includes('topOffset: libTopOffset()'),
     'bar height measured, virtualization offset follows');
-  const deleteSrc = fs.readFileSync(
+  const deleteSrc = readText(
     path.join(root, 'src/js/delete.js'), 'utf8');
   assert.ok(deleteSrc.includes('topOffset: libraryTopOffset()'),
     'rubber-band geometry uses floating-bar offset');
@@ -2063,7 +2067,7 @@ console.log('frontend.test.js: v1.6.0 backend index tests passed');
 // v2.7.5 settings overhaul: card groups, toggle switches, uniform
 // controls, danger actions, default reset, tab keyboard nav.
 {
-  const settingsSrc = fs.readFileSync(
+  const settingsSrc = readText(
     path.join(root, 'src/js/settings.js'), 'utf8');
   assert.ok(css.includes('.settings-section {')
     && css.includes('border-radius: 14px'), 'settings card groups');
@@ -2090,13 +2094,13 @@ console.log('frontend.test.js: v1.6.0 backend index tests passed');
 // v2.7.6: glass/background transparency settings, adaptive theme,
 // transparent window, meta-txt info dialog.
 {
-  const settingsSrc = fs.readFileSync(
+  const settingsSrc = readText(
     path.join(root, 'src/js/settings.js'), 'utf8');
-  const stateSrc = fs.readFileSync(
+  const stateSrc = readText(
     path.join(root, 'src/js/state.js'), 'utf8');
-  const readerSrc = fs.readFileSync(
+  const readerSrc = readText(
     path.join(root, 'src/js/reader.js'), 'utf8');
-  const conf = JSON.parse(fs.readFileSync(
+  const conf = JSON.parse(readText(
     path.join(root, 'src-tauri/tauri.conf.json'), 'utf8'));
   assert.ok(html.includes('id="setGlassTransparency"')
     && html.includes('id="setBackgroundTransparency"'),
@@ -2125,8 +2129,8 @@ console.log('frontend.test.js: v1.6.0 backend index tests passed');
 // v2.7.7: Buy Me a Coffee support button (start screen + About),
 // opened in the external browser via a fixed-URL backend command.
 {
-  const bridgeSrc = fs.readFileSync(path.join(root, 'src/bridge.js'), 'utf8');
-  const settingsSrc = fs.readFileSync(
+  const bridgeSrc = readText(path.join(root, 'src/bridge.js'), 'utf8');
+  const settingsSrc = readText(
     path.join(root, 'src/js/settings.js'), 'utf8');
   assert.strictEqual((html.match(/data-support-link/g) || []).length, 2,
     'support button on start screen and in About');
