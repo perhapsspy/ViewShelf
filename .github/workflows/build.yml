@@ -2,63 +2,117 @@ name: Build
 
 # The repo carries no binaries: the embedded 7-Zip (vendor/7z.exe,
 # vendor/7z.dll) and the app icons are fetched/generated in CI by the
-# same scripts documented in README "Building".
+# same scripts documented in README "Building". Both are cached,
+# keyed by the scripts that produce them.
+#
+# Speed notes:
+# - Frontend tests run as their own ubuntu job in parallel with the
+#   Windows build, so a test failure surfaces in ~1 minute instead
+#   of after the toolchain setup.
+# - PR/branch builds use [profile.ci] (thin LTO, 16 codegen units);
+#   only tag builds pay for the full release profile.
+# - Docs-only pushes skip CI entirely.
 on:
   push:
     branches: [main]
     tags: ["v*"]
+    # No paths-ignore here: it must never be able to skip a tag release.
   pull_request:
+    paths-ignore: ["**.md", "docs/**"]
   workflow_dispatch:
 
 permissions:
   contents: read
 
+concurrency:
+  group: build-${{ github.ref }}
+  # Superseded PR/branch runs are wasted minutes; tag runs always finish.
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
+
 jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Frontend tests
+        run: |
+          node test/core.test.js &
+          node test/frontend.test.js &
+          wait -n || exit 1
+          wait
+
   build:
     runs-on: windows-latest
+    timeout-minutes: 60
     permissions:
       # write is only exercised by the release step on tag pushes
       contents: write
+    env:
+      IS_TAG: ${{ startsWith(github.ref, 'refs/tags/v') }}
     steps:
       - uses: actions/checkout@v4
 
-      - uses: actions/setup-python@v5
+      # Python is preinstalled on windows-latest; setup-python only
+      # adds latency here.
+      - name: Restore vendor 7-Zip + icons
+        id: vendor-cache
+        uses: actions/cache@v4
         with:
-          python-version: "3.12"
+          path: |
+            vendor/7z.exe
+            vendor/7z.dll
+            src-tauri/icons
+            src/icon.png
+          key: vendor-icons-${{ hashFiles('scripts/fetch_vendor.py', 'scripts/make_icon.py') }}
 
       - name: Fetch embedded 7-Zip (pinned + hash-verified)
+        if: steps.vendor-cache.outputs.cache-hit != 'true'
         run: python scripts/fetch_vendor.py
 
       - name: Generate icons
+        if: steps.vendor-cache.outputs.cache-hit != 'true'
         run: |
-          pip install pillow
+          pip install --quiet pillow
           python scripts/make_icon.py
 
+      # Host triple on windows-latest is already x86_64-pc-windows-msvc,
+      # so no extra target install.
       - uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: x86_64-pc-windows-msvc
 
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: src-tauri
+          # Separate caches per profile so ci/release builds do not
+          # evict each other's artifacts.
+          shared-key: ${{ startsWith(github.ref, 'refs/tags/v') && 'release' || 'ci' }}
+          cache-on-failure: true
 
-      - name: Frontend tests
-        run: |
-          node test/core.test.js
-          node test/frontend.test.js
-
-      - name: Build (release, locked)
+      - name: Build (locked)
         working-directory: src-tauri
-        run: cargo build --release --locked
+        shell: bash
+        run: |
+          if [ "$IS_TAG" = "true" ]; then
+            cargo build --release --locked
+          else
+            cargo build --profile ci --locked
+          fi
 
       - name: Package portable zip
-        run: python scripts/release.py --exe src-tauri/target/release/viewshelf.exe
+        shell: bash
+        run: |
+          if [ "$IS_TAG" = "true" ]; then
+            python scripts/release.py --exe src-tauri/target/release/viewshelf.exe
+          else
+            python scripts/release.py --exe src-tauri/target/ci/viewshelf.exe
+          fi
 
       - uses: actions/upload-artifact@v4
         with:
           name: viewshelf-portable
           path: releases/viewshelf-portable-*.zip
           if-no-files-found: error
+          compression-level: 0 # zip is already compressed
 
       - name: Publish GitHub release
         if: startsWith(github.ref, 'refs/tags/v')
