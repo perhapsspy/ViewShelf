@@ -1,0 +1,1117 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<title>ViewShelf</title>
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <!-- Library view -->
+  <section id="libraryView" class="view hidden">
+    <header id="libraryBar">
+      <button id="libOpenFolderBtn" class="bar-btn" title="폴더 열기 (Ctrl+Shift+O)" aria-label="폴더 열기" data-i18n-title="library.openFolderTitle" data-i18n-aria="library.openFolder">📁 <span data-i18n="library.openShort">열기</span></button>
+      <button id="libUpBtn" class="bar-btn" title="상위 폴더 (Esc)" aria-label="상위 폴더 (Esc)" data-i18n-title="library.upTitle" data-i18n-aria="library.upTitle" disabled>⬆</button>
+      <nav id="breadcrumb"></nav>
+      <input id="searchInput" type="search" maxlength="512" placeholder="제목·분류 검색 (Ctrl+F)" aria-label="목록 검색" data-i18n-aria="library.searchAria"><span id="searchCount" class="dim"></span>
+      <div class="bar-menu-wrap">
+        <button id="basisSortBtn" class="bar-btn" aria-haspopup="true" aria-expanded="false" title="보기 기준·정렬 (B)" data-i18n-title="basis.sortShortcutTitle">제목 · 오름차순 ▾</button>
+        <div id="basisSortMenu" class="bar-menu hidden">
+          <div class="bar-menu-label" data-i18n="basis.aria">보기 기준</div>
+          <div id="basisSegment" class="segmented" role="radiogroup" aria-label="보기 기준" data-i18n-aria="basis.aria">
+            <button type="button" class="segment" role="radio" aria-checked="false" data-basis="filename" title="파일명 기준" data-i18n="basis.filename" data-i18n-title="basis.filenameTitle">파일명</button>
+            <button type="button" class="segment" role="radio" aria-checked="false" data-basis="title" title="제목 기준 (분류 제외)" data-i18n="basis.titleBasis" data-i18n-title="basis.titleTitle">제목</button>
+            <button type="button" class="segment" role="radio" aria-checked="false" data-basis="author" title="분류 기준" data-i18n="basis.author" data-i18n-title="basis.authorTitle">분류</button>
+          </div>
+          <div class="bar-menu-label" data-i18n="sort.aria">정렬 순서</div>
+          <select id="sortSelect" title="정렬 순서" data-i18n-title="sort.aria" aria-label="정렬 순서" data-i18n-aria="sort.aria">
+            <option value="asc" data-i18n="sort.asc">오름차순</option>
+            <option value="desc" data-i18n="sort.desc">내림차순</option>
+            <option value="mtimeDesc" data-i18n="sort.mtimeDesc">최근 수정순</option>
+            <option value="mtimeAsc" data-i18n="sort.mtimeAsc">오래된 순</option>
+          </select>
+        </div>
+      </div>
+      <span id="scanStatus" class="hidden"><span id="scanStatusText"></span>
+        <button id="scanCancelBtn" class="bar-btn" title="읽기 취소 (Esc)" data-i18n="common.cancel" data-i18n-title="scan.cancelTitle">취소</button></span>
+      <span id="selectionBar" class="hidden"><span id="selectionCount"></span><button id="selectionRenameBtn" class="bar-btn" title="이름 바꾸기 (F2)" data-i18n="menu.rename" data-i18n-title="selection.renameTitle">이름 바꾸기</button><button id="selectionDeleteBtn" class="bar-btn danger-text" title="삭제 (Del)" data-i18n="menu.delete" data-i18n-title="selection.deleteTitle">삭제</button><button id="selectionClearBtn" class="bar-btn" title="선택 해제 (Esc)" data-i18n="selection.clearShort" data-i18n-title="selection.clearTitle">해제</button></span>
+      <div class="bar-menu-wrap">
+        <button id="libMoreBtn" class="bar-btn" aria-haspopup="true" aria-expanded="false" title="더보기 (.)" aria-label="더보기" data-i18n-title="common.moreTitle" data-i18n-aria="common.more">⋯</button>
+        <div id="libMoreMenu" class="bar-menu hidden">
+          <button id="selectionModeBtn" class="bar-menu-item" title="선택 모드 (S)" aria-label="선택 모드 (S)" data-i18n-title="selection.modeTitle" data-i18n-aria="selection.modeTitle" aria-pressed="false">☑ <span data-i18n="selection.mode">선택</span></button>
+          <button id="metaToggleBtn" class="bar-menu-item" title="메타 정보 표시 (크기·날짜·형식) (I)" aria-label="메타 정보 표시" data-i18n-title="library.metaTitle" data-i18n-aria="library.metaAria" aria-pressed="true">ℹ <span data-i18n="library.meta">메타</span></button>
+          <button id="duplicatesOnlyBtn" class="bar-menu-item" title="중복만 보기 (U)" aria-label="중복만 보기" data-i18n-title="dup.onlyTitle" data-i18n-aria="dup.only" aria-pressed="false">⧉ <span data-i18n="dup.only">중복만 보기</span></button>
+          <button id="duplicatesSelectBtn" class="bar-menu-item" title="중복 선택 (첫 번째 제외)" data-i18n-title="dup.selectTitle">☑ <span data-i18n="dup.select">중복 선택 (첫 번째 제외)</span></button>
+          <button id="viewToggleBtn" class="bar-menu-item" title="그리드/리스트 전환 (V)" aria-label="그리드/리스트 전환 (V)" data-i18n-title="library.viewToggleTitle" data-i18n-aria="library.viewToggleTitle">☰ <span data-i18n="library.viewToggle">그리드/리스트</span></button>
+        </div>
+      </div>
+      <button id="libFullscreenBtn" class="bar-btn" title="전체화면 (F)" aria-label="전체화면" data-i18n-title="reader.fullscreenTitle" data-i18n-aria="reader.fullscreen" aria-pressed="false">⛶</button>
+      <button id="libSettingsBtn" class="bar-btn" title="설정 (Ctrl+,)" aria-label="설정" data-i18n-title="settings.openShortcutTitle" data-i18n-aria="settings.openTitle">⚙</button>
+    </header>
+    <div id="libraryBody">
+    <main id="libraryMain">
+      <div id="libraryLoading" class="library-loading hidden" role="status"></div>
+      <div id="libraryGrid"></div>
+      <div id="rubberBand" class="hidden"></div>
+      <div id="libraryEmpty" class="hidden">
+        <div class="start-card">
+          <div id="startHero" class="hidden">
+            <img id="startIcon" src="icon.png" alt="" width="96" height="96">
+            <h1 id="startName">ViewShelf</h1>
+            <button class="support-btn" data-support-link title="Buy Me a Coffee 후원 (외부 브라우저)" data-i18n-title="support.title">☕ <span data-i18n="support.label">Buy Me a Coffee 후원</span></button>
+          </div>
+          <p id="libraryEmptyTitle">열린 폴더 없음</p>
+          <p class="dim" id="libraryEmptyHint">이미지 모음·압축파일(ZIP·RAR·7z·TAR)·EPUB·TXT·DOCX·HWPX를 끌어다 놓거나 폴더를 열기</p>
+          <div class="empty-actions">
+            <button id="emptyClearSearchBtn" class="primary-btn hidden" title="검색 초기화" data-i18n="empty.clearSearch" data-i18n-title="empty.clearSearch">검색 초기화</button>
+          </div>
+          <div id="recentBooks" class="hidden"></div>
+          <div id="recentFolders" class="hidden"></div>
+          <p id="startShortcuts" class="dim hidden" data-i18n="start.shortcuts">폴더 열기 Ctrl+Shift+O · 파일 열기 Ctrl+O · 끌어다 놓기 지원</p>
+        </div>
+      </div>
+    </main>
+    <nav id="indexRail" class="hidden" aria-label="빠른 이동 인덱스" data-i18n-aria="index.aria"></nav>
+    <div id="indexBubble" class="hidden"></div>
+    </div>
+  </section>
+
+  <!-- Reader view -->
+  <section id="readerView" class="view hidden">
+    <div id="stageWrap">
+      <div id="bookStage"></div>
+      <div id="webtoonStage" class="hidden"></div>
+      <div id="textStage" class="hidden"></div>
+      <div id="nextPageHint" class="hidden" aria-hidden="true"><span class="hint-spinner"></span><span data-i18n="reader.nextPageLoading">다음 페이지 준비 중</span></div>
+      <div id="clickLeft" class="click-zone"></div>
+      <div id="clickRight" class="click-zone"></div>
+      <div id="magnifierLens" class="hidden"></div>
+    </div>
+    <div id="edgeTop" class="edge-zone"></div>
+    <div id="edgeBottom" class="edge-zone"></div>
+
+    <header id="readerTopBar" class="floating-bar top">
+      <button id="backBtn" class="bar-btn icon-btn" title="목록으로 (Esc)" aria-label="목록으로" data-i18n-title="reader.backTitle" data-i18n-aria="reader.back">←</button>
+      <div id="readerTitle"></div>
+      <div class="bar-spacer"></div>
+      <button id="modeBtn" class="bar-btn icon-btn" title="읽기 모드 전환 (M)" aria-label="읽기 모드 전환 (M)" data-i18n-title="reader.modeTitle" data-i18n-aria="reader.modeTitle"></button>
+      <button id="spreadBtn" class="bar-btn icon-btn" title="한 장/두 장 펼침 (D)" aria-label="한 장/두 장 펼침 (D)" data-i18n-title="reader.spreadTitle" data-i18n-aria="reader.spreadTitle"></button>
+      <button id="directionBtn" class="bar-btn icon-btn" title="읽기 방향 (R)" aria-label="읽기 방향 (R)" data-i18n-title="reader.directionTitle" data-i18n-aria="reader.directionTitle"></button>
+      <button id="fitBtn" class="bar-btn icon-btn" title="맞춤 방식 (A)" aria-label="맞춤 방식 (A)" data-i18n-title="reader.fitTitle" data-i18n-aria="reader.fitTitle"></button>
+      <button id="fullscreenBtn" class="bar-btn icon-btn" title="전체화면 (F)" aria-label="전체화면" data-i18n-title="reader.fullscreenTitle" data-i18n-aria="reader.fullscreen">⛶</button>
+      <div class="bar-menu-wrap">
+        <button id="readerMoreBtn" class="bar-btn icon-btn" aria-haspopup="true" aria-expanded="false" title="더보기 (.)" aria-label="더보기" data-i18n-title="common.moreTitle" data-i18n-aria="common.more">⋯</button>
+        <div id="readerMoreMenu" class="bar-menu hidden">
+          <button id="magnifierBtn" class="bar-menu-item" title="돋보기 (G)" data-i18n-title="reader.magnifierTitle" aria-pressed="false">🔍 <span data-i18n="reader.magnifier">돋보기</span></button>
+          <button id="thumbBtn" class="bar-menu-item" title="썸네일 (T)" data-i18n-title="reader.thumbsTitle">▦ <span data-i18n="reader.thumbs">썸네일</span></button>
+          <button id="readerRevealBtn" class="bar-menu-item" title="탐색기에서 위치 열기 (Shift+E)" data-i18n-title="reader.revealTitle">📂 <span data-i18n="reader.revealInExplorer">탐색기에서 위치 열기</span></button>
+          <button id="archiveContentsBtn" class="bar-menu-item" title="압축파일 내용 보기 (E)" data-i18n-title="reader.archiveContentsTitle">🗂 <span data-i18n="reader.archiveContents">압축파일 내용 보기</span></button>
+          <button id="tocBtn" class="bar-menu-item hidden" title="목차 (C)" data-i18n-title="reader.tocTitle">☰ <span data-i18n="reader.toc">목차</span></button>
+          <button id="readerInfoBtn" class="bar-menu-item hidden" title="정보" data-i18n-title="reader.infoTitle">ℹ <span data-i18n="reader.info">정보</span></button>
+          <div class="bar-menu-sep"></div>
+          <div class="bar-menu-label" data-i18n="bookSettings.title">이 책 설정</div>
+          <div class="book-setting-group">
+            <span class="book-setting-name"><span data-i18n="bookSettings.mode">읽기 모드</span><span class="override-dot hidden" data-override-dot="mode">●</span></span>
+            <button class="book-reset-btn" data-reset-group="mode" title="기본값으로" data-i18n-title="bookSettings.resetGroup" disabled>↺</button>
+          </div>
+          <div class="book-setting-group">
+            <span class="book-setting-name"><span data-i18n="reader.encoding">파일명 인코딩</span><span class="override-dot hidden" data-override-dot="encoding">●</span></span>
+            <button class="book-reset-btn" data-reset-group="encoding" title="기본값으로" data-i18n-title="bookSettings.resetGroup" disabled>↺</button>
+          </div>
+          <select id="bookEncodingSelect" title="파일명 인코딩" data-i18n-title="reader.encoding">
+            <option value="auto" data-i18n="encoding.auto">자동 감지</option>
+            <option value="cp949" data-i18n="encoding.cp949">한국어 (CP949)</option>
+            <option value="sjis" data-i18n="encoding.sjis">일본어 (Shift_JIS)</option>
+            <option value="gbk" data-i18n="encoding.gbk">중국어 간체 (GBK)</option>
+            <option value="utf8">UTF-8</option>
+          </select>
+          <div class="book-setting-group">
+            <span class="book-setting-name"><span data-i18n="bookSettings.cover">표지</span><span class="override-dot hidden" data-override-dot="cover">●</span></span>
+            <button class="book-reset-btn" data-reset-group="cover" title="기본값으로" data-i18n-title="bookSettings.resetGroup" disabled>↺</button>
+          </div>
+          <label class="book-setting-row"><input type="checkbox" id="bookCoverAlone"> <span data-i18n="settings.coverAloneShort">표지 한 장만 표시</span></label>
+          <label class="book-setting-row"><input type="checkbox" id="bookSpreadOffset"> <span data-i18n="settings.spreadOffsetShort">표지 오프셋</span></label>
+          <div class="book-setting-group">
+            <span class="book-setting-name"><span data-i18n="bookSettings.trim">여백 트리밍</span><span class="override-dot hidden" data-override-dot="trim">●</span></span>
+            <button class="book-reset-btn" data-reset-group="trim" title="기본값으로" data-i18n-title="bookSettings.resetGroup" disabled>↺</button>
+          </div>
+          <label class="book-setting-row"><input type="checkbox" id="bookTrimMargins"> <span data-i18n="settings.trimMarginsShort">흰/검은 여백 잘라내기</span></label>
+          <label class="book-setting-row"><span data-i18n="settings.trimStrength">트리밍 강도</span> <input type="range" id="bookTrimStrength" min="0" max="100" step="5"> <span id="bookTrimStrengthVal"></span></label>
+          <div class="book-setting-group">
+            <span class="book-setting-name"><span data-i18n="bookSettings.adjust">이미지 보정</span><span class="override-dot hidden" data-override-dot="adjust">●</span></span>
+            <button class="book-reset-btn" data-reset-group="adjust" title="기본값으로" data-i18n-title="bookSettings.resetGroup" disabled>↺</button>
+          </div>
+          <label class="book-setting-row"><span data-i18n="settings.brightness">밝기</span> <input type="range" id="bookBrightness" min="30" max="200" step="5"> <span id="bookBrightnessVal"></span></label>
+          <label class="book-setting-row"><span data-i18n="settings.contrast">대비</span> <input type="range" id="bookContrast" min="30" max="200" step="5"> <span id="bookContrastVal"></span></label>
+          <label class="book-setting-row"><span data-i18n="settings.gamma">감마</span> <input type="range" id="bookGamma" min="40" max="250" step="5"> <span id="bookGammaVal"></span></label>
+          <label class="book-setting-row"><input type="checkbox" id="bookGrayscale"> <span data-i18n="settings.grayscale">흑백</span></label>
+          <label class="book-setting-row"><input type="checkbox" id="bookInvert"> <span data-i18n="settings.invert">반전</span></label>
+          <div class="book-setting-group" data-text-setting>
+            <span class="book-setting-name"><span data-i18n="bookSettings.text">텍스트</span><span class="override-dot hidden" data-override-dot="text">●</span></span>
+            <button class="book-reset-btn" data-reset-group="text" title="기본값으로" data-i18n-title="bookSettings.resetGroup" disabled>↺</button>
+          </div>
+          <label class="book-setting-row" data-text-setting><span data-i18n="settings.textFontSize">글자 크기</span> <input type="range" id="bookTextFontSize" min="12" max="32" step="1"> <span id="bookTextFontSizeVal"></span></label>
+          <label class="book-setting-row" data-text-setting><span data-i18n="settings.textLineHeight">줄 간격</span> <input type="range" id="bookTextLineHeight" min="1.2" max="2.4" step="0.1"> <span id="bookTextLineHeightVal"></span></label>
+          <label class="book-setting-row" data-text-setting><span data-i18n="settings.textMargin">여백</span> <input type="range" id="bookTextMargin" min="0" max="80" step="4"> <span id="bookTextMarginVal"></span></label>
+          <label class="book-setting-row" data-text-setting><span data-i18n="settings.textTheme">테마</span>
+            <select id="bookTextTheme">
+              <option value="dark" data-i18n="textTheme.dark">어두운</option>
+              <option value="light" data-i18n="textTheme.light">밝은</option>
+              <option value="sepia" data-i18n="textTheme.sepia">세피아</option>
+            </select></label>
+          <button id="bookSettingsResetAll" class="bar-menu-item" title="이 책 설정 초기화" data-i18n-title="bookSettings.resetAll" disabled><span data-i18n="bookSettings.resetAll">이 책 설정 초기화</span></button>
+          <button id="pinBtn" class="bar-menu-item" title="메뉴 고정" data-i18n-title="reader.pinTitle" aria-pressed="false">📌 <span data-i18n="reader.pinTitle">메뉴 고정</span></button>
+        </div>
+      </div>
+      <button id="readerSettingsBtn" class="bar-btn icon-btn" title="설정 (Ctrl+,)" aria-label="설정" data-i18n-title="settings.openShortcutTitle" data-i18n-aria="settings.openTitle">⚙</button>
+    </header>
+
+    <footer id="readerBottomBar" class="floating-bar bottom">
+      <button id="prevVolumeBtn" class="bar-btn icon-btn" title="이전 권/화 ( [ )" aria-label="이전 권/화" data-i18n-title="reader.prevVolumeTitle" data-i18n-aria="reader.prevVolume">⏮</button>
+      <button id="prevPageBtn" class="bar-btn icon-btn" title="이전 페이지" aria-label="이전 페이지" data-i18n-title="reader.prevPage" data-i18n-aria="reader.prevPage">◀</button>
+      <input id="pageSlider" type="range" min="0" max="0" value="0" step="1" aria-label="페이지" data-i18n-aria="reader.pageInputPlaceholder">
+      <span id="pageLabel">0 / 0</span>
+      <input id="pageInput" type="number" min="1" title="페이지 번호 입력 후 Enter" placeholder="페이지" data-i18n-title="reader.pageInputTitle" data-i18n-placeholder="reader.pageInputPlaceholder">
+      <button id="nextPageBtn" class="bar-btn icon-btn" title="다음 페이지" aria-label="다음 페이지" data-i18n-title="reader.nextPage" data-i18n-aria="reader.nextPage">▶</button>
+      <button id="nextVolumeBtn" class="bar-btn icon-btn" title="다음 권/화 ( ] )" aria-label="다음 권/화" data-i18n-title="reader.nextVolumeTitle" data-i18n-aria="reader.nextVolume">⏭</button>
+    </footer>
+
+    <div id="thumbDrawer" class="hidden"></div>
+    <div id="tocOverlay" class="hidden"><div id="tocBox"><header><h2 data-i18n="reader.toc">목차</h2><button id="tocCloseBtn" class="bar-btn" title="목차 닫기 (Esc)" aria-label="목차 닫기 (Esc)" data-i18n-title="reader.closeTocTitle" data-i18n-aria="reader.closeTocTitle">✕</button></header><div id="tocList"></div></div></div>
+    <div id="infoOverlay" class="hidden" role="dialog" aria-modal="true"><div id="infoBox"><header><h2 data-i18n="reader.info">정보</h2><button id="infoCloseBtn" class="bar-btn" title="정보 닫기 (Esc)" aria-label="정보 닫기 (Esc)" data-i18n-title="reader.closeInfoTitle" data-i18n-aria="reader.closeInfoTitle">✕</button></header><div id="infoBody"></div></div></div>
+    <div id="pageLoading" class="hidden" data-i18n="reader.pageLoading">페이지 불러오는 중…</div>
+  </section>
+
+  <!-- Settings panel -->
+  <aside id="settingsPanel" class="hidden">
+    <header>
+      <h2 data-i18n="settings.title">설정</h2>
+      <button id="settingsCloseBtn" class="bar-btn" title="설정 닫기 (Esc)" aria-label="설정 닫기 (Esc)" data-i18n-title="settings.closeTitle" data-i18n-aria="settings.closeTitle">✕</button>
+    </header>
+    <input id="settingsSearch" type="search" maxlength="128" placeholder="설정 검색 (예: 보던 것, 최근 폴더)" aria-label="설정 검색 (예: 보던 것, 최근 폴더)" data-i18n-placeholder="settings.searchPlaceholder" data-i18n-aria="settings.searchPlaceholder">
+    <nav id="settingsTabs" role="tablist">
+      <button class="settings-tab" role="tab" aria-selected="false" data-cat="general" title="일반" data-i18n="tab.general" data-i18n-title="tab.general">일반</button>
+      <button class="settings-tab" role="tab" aria-selected="false" data-cat="book" title="페이지" data-i18n="tab.book" data-i18n-title="tab.book">페이지</button>
+      <button class="settings-tab" role="tab" aria-selected="false" data-cat="webtoon" title="스크롤" data-i18n="tab.webtoon" data-i18n-title="tab.webtoon">스크롤</button>
+      <button class="settings-tab" role="tab" aria-selected="false" data-cat="text" title="텍스트" data-i18n="tab.text" data-i18n-title="tab.text">텍스트</button>
+      <button class="settings-tab" role="tab" aria-selected="false" data-cat="thumbs" title="썸네일·DB" data-i18n="tab.thumbs" data-i18n-title="tab.thumbs">썸네일·DB</button>
+      <button class="settings-tab" role="tab" aria-selected="false" data-cat="shortcuts" title="단축키" data-i18n="tab.shortcuts" data-i18n-title="tab.shortcuts">단축키</button>
+      <button class="settings-tab" role="tab" aria-selected="false" data-cat="advanced" title="고급" data-i18n="tab.advanced" data-i18n-title="tab.advanced">고급</button>
+      <button class="settings-tab" role="tab" aria-selected="false" data-cat="about" title="정보" data-i18n="tab.about" data-i18n-title="tab.about">정보</button>
+    </nav>
+    <p id="settingsNoResult" class="dim hidden" data-i18n="settings.noResult">일치하는 설정 없음</p>
+    <div id="settingsBody">
+    <div class="settings-section" data-cat="general">
+    <h3 class="setting-group" data-i18n="group.library">목록</h3>
+    <div class="setting-row">
+      <label data-i18n="settings.language">언어</label>
+      <select id="setLanguage">
+        <option value="auto" data-i18n="settings.languageAuto">자동 (시스템 언어)</option>
+        <option value="ko">한국어</option>
+        <option value="en">English</option>
+      </select>
+    </div>
+    <div class="setting-row">
+      <label data-i18n="settings.parseNameTags">분류 분리 ([분류] 제목)</label>
+      <input id="setParseNameTags" type="checkbox">
+    </div>
+    <div class="setting-row range-row">
+      <label data-i18n="settings.libraryThumbSize">목록 썸네일 크기 (Ctrl+휠)</label>
+      <input id="setLibraryThumbSize" type="range" min="80" max="360" step="5">
+      <span id="libraryThumbSizeVal" class="range-val"></span>
+    </div>
+    <h3 class="setting-group" data-i18n="group.start">시작 화면·보던 것</h3>
+        <div class="setting-row" data-search="보던 것 이어보기 진행 위치 resume progress continue">
+      <label><span data-i18n="settings.resumeEnabled">보던 것 저장 (항목마다 진행 위치)</span><span class="setting-desc dim" data-i18n="settings.resumeDesc">시작 화면에 보던 것 표시. 끄면 기존 기록 삭제 여부를 확인</span></label>
+      <input id="setResumeEnabled" type="checkbox">
+    </div>
+    <div class="setting-row" data-search="보던 것 상한 개수 이어보기 progress cap limit">
+      <label><span data-i18n="settings.progressCap">보던 것 저장 상한 (0=끄기, 최대 1000개)</span><span class="setting-desc dim" data-i18n="settings.progressCapDesc">오래된 항목부터 자동 정리. 마지막 페이지까지 보면 기록 삭제</span></label>
+      <input id="setProgressCap" type="number" min="0" max="1000" step="10">
+    </div>
+    <div class="setting-row" data-search="보던 것 이어보기 resume">
+      <label data-i18n="settings.resumeSaved">저장된 보던 것</label>
+      <span id="resumeStatusText" class="dim">없음</span>
+    </div>
+    <div class="setting-actions">
+      <button id="clearResumeBtn" title="보던 것 지우기" data-i18n-title="settings.clearResume" class="bar-btn danger-action" data-i18n="settings.clearResume">보던 것 지우기</button>
+    </div>
+    <div class="setting-row" data-search="최근 폴더 시작 화면 recent folders history">
+      <label><span data-i18n="settings.recentEnabled">최근 폴더 (시작 화면, 최대 12개)</span><span class="setting-desc dim" data-i18n="settings.recentDesc">시작 화면에 최근 연 폴더 표시. 끄면 기존 목록 삭제 여부를 확인</span></label>
+      <input id="setRecentEnabled" type="checkbox">
+    </div>
+    <div class="setting-actions">
+      <button id="clearRecentBtn" title="최근 폴더 지우기" data-i18n-title="settings.clearRecent" class="bar-btn danger-action" data-i18n="settings.clearRecent">최근 폴더 지우기</button>
+    </div>
+    <h3 class="setting-group" data-i18n="group.readingDefault">읽기 기본값</h3>
+    <div class="setting-row">
+      <label data-i18n="settings.modePref">읽기 모드 (기본값)</label>
+      <select id="setModePref">
+        <option value="auto" data-i18n="mode.auto">자동 추정</option>
+        <option value="book" data-i18n="mode.book">페이지 넘김</option>
+        <option value="webtoon" data-i18n="mode.webtoon">세로 스크롤</option>
+      </select>
+    </div>
+    </div>
+    <div class="settings-section" data-cat="book">
+    <h3 class="setting-group" data-i18n="group.pageDefault">페이지 기본값</h3>
+            <div class="setting-row" data-context="page">
+      <label data-i18n="settings.coverAlone">표지 한 장만 표시 (기본값)</label>
+      <input id="setCoverAlone" type="checkbox">
+    </div>
+        </div>
+    <div class="settings-section" data-cat="webtoon">
+    <h3 class="setting-group" data-i18n="group.scrollLayout">스크롤 배치</h3>
+    <div class="setting-row" data-context="scroll">
+      <label data-i18n="settings.webtoonWidth">스크롤 열 너비 (px)</label>
+      <input id="setWebtoonWidth" type="number" min="320" max="2400" step="20">
+    </div>
+    <div class="setting-row" data-context="scroll">
+      <label data-i18n="settings.webtoonGap">스크롤 이미지 간격 (px)</label>
+      <input id="setWebtoonGap" type="number" min="0" max="80" step="2">
+    </div>
+    </div>
+    <div class="settings-section" data-cat="text">
+    <h3 class="setting-group" data-i18n="group.text">텍스트 (기본값)</h3>
+    <div class="setting-row range-row">
+      <label data-i18n="settings.textFontSize">글자 크기</label>
+      <input id="setTextFontSize" type="range" min="12" max="32" step="1">
+      <span id="textFontSizeVal" class="range-val"></span>
+    </div>
+    <div class="setting-row range-row">
+      <label data-i18n="settings.textLineHeight">줄 간격</label>
+      <input id="setTextLineHeight" type="range" min="1.2" max="2.4" step="0.1">
+      <span id="textLineHeightVal" class="range-val"></span>
+    </div>
+    <div class="setting-row range-row">
+      <label data-i18n="settings.textMargin">여백</label>
+      <input id="setTextMargin" type="range" min="0" max="80" step="4">
+      <span id="textMarginVal" class="range-val"></span>
+    </div>
+    <div class="setting-row">
+      <label data-i18n="settings.textTheme">테마</label>
+      <select id="setTextTheme">
+        <option value="dark" data-i18n="textTheme.dark">어두운</option>
+        <option value="light" data-i18n="textTheme.light">밝은</option>
+        <option value="sepia" data-i18n="textTheme.sepia">세피아</option>
+      </select>
+    </div>
+    </div>
+    <div class="settings-section" data-cat="general">
+    <h3 class="setting-group" data-i18n="group.screenStart">화면·시작</h3>
+    <div class="setting-row">
+      <label data-i18n="settings.background">배경색</label>
+      <input id="setBackground" type="color">
+    </div>
+    <div class="setting-row range-row">
+      <label data-i18n="settings.glassTransparency">글래스 바 투명도</label>
+      <input id="setGlassTransparency" type="range" min="0" max="80" step="5">
+      <span id="glassTransparencyVal" class="range-val"></span>
+    </div>
+    <div class="setting-row range-row">
+      <label><span data-i18n="settings.backgroundTransparency">배경 투명도</span><span class="setting-desc dim" data-i18n="settings.backgroundTransparencyDesc">창 뒤가 비쳐 보임 (전체화면에서는 불투명)</span></label>
+      <input id="setBackgroundTransparency" type="range" min="0" max="80" step="5">
+      <span id="backgroundTransparencyVal" class="range-val"></span>
+    </div>
+    <div class="setting-row">
+      <label data-i18n="settings.autoNext">권 경계 이동 (재입력 확인)</label>
+      <input id="setAutoNext" type="checkbox">
+    </div>
+    <div class="setting-row">
+      <label data-i18n="settings.startMode">시작 시 창 상태</label>
+      <select id="setStartMode">
+        <option value="fullscreen" data-i18n="start.fullscreen">전체화면</option>
+        <option value="maximized" data-i18n="start.maximized">최대화</option>
+        <option value="windowed" data-i18n="start.windowed">일반 창</option>
+      </select>
+    </div>
+    </div>
+    <div class="settings-section" data-cat="book">
+    <h3 class="setting-group" data-i18n="group.view">보기</h3>
+    <div class="setting-row" data-context="page">
+      <label data-i18n="settings.spreadOffset">표지 오프셋 (두 장 짝 한 장 밀기, O) (기본값)</label>
+      <input id="setSpreadOffset" type="checkbox">
+    </div>
+    <div class="setting-row">
+      <label data-i18n="settings.noUpscale">작은 이미지 확대 안 함</label>
+      <input id="setNoUpscale" type="checkbox">
+    </div>
+        <h3 class="setting-group" data-i18n="group.trim">여백 트리밍 (기본값)</h3>
+    <div class="setting-row">
+      <label data-i18n="settings.trimMargins">흰/검은 여백 잘라내기</label>
+      <input id="setTrimMargins" type="checkbox">
+    </div>
+    <div class="setting-row range-row">
+      <label data-i18n="settings.trimStrength">트리밍 강도</label>
+      <input id="setTrimStrength" type="range" min="0" max="100" step="5">
+      <span id="trimStrengthVal" class="range-val"></span>
+    </div>
+    <h3 class="setting-group" data-i18n="group.adjust">이미지 보정 (기본값)</h3>
+    <div class="setting-row range-row">
+      <label data-i18n="settings.brightness">밝기</label>
+      <input id="setBrightness" type="range" min="30" max="200" step="5">
+      <span id="brightnessVal" class="range-val"></span>
+    </div>
+    <div class="setting-row range-row">
+      <label data-i18n="settings.contrast">대비</label>
+      <input id="setContrast" type="range" min="30" max="200" step="5">
+      <span id="contrastVal" class="range-val"></span>
+    </div>
+    <div class="setting-row range-row">
+      <label data-i18n="settings.gamma">감마</label>
+      <input id="setGamma" type="range" min="40" max="250" step="5">
+      <span id="gammaVal" class="range-val"></span>
+    </div>
+    <div class="setting-row">
+      <label data-i18n="settings.grayscale">흑백</label>
+      <input id="setGrayscale" type="checkbox">
+    </div>
+    <div class="setting-row">
+      <label data-i18n="settings.invert">반전</label>
+      <input id="setInvert" type="checkbox">
+    </div>
+    <div class="setting-actions">
+      <button id="resetAdjustBtn" title="보정 초기화" data-i18n-title="settings.resetAdjust" class="bar-btn" data-i18n="settings.resetAdjust">보정 초기화</button>
+    </div>
+    </div>
+    <div class="settings-section" data-cat="advanced">
+    <h3 class="setting-group" data-i18n="group.file">파일</h3>
+    <div class="setting-row">
+      <label data-i18n="settings.rememberPasswords">압축파일 비밀번호 저장</label>
+      <input id="setRememberPasswords" type="checkbox">
+    </div>
+    </div>
+    <div class="settings-section" data-cat="webtoon">
+    <h3 class="setting-group" data-i18n="group.scrollFeel">스크롤 감각</h3>
+    <div class="setting-row">
+      <label data-i18n="settings.scrollPreset">프리셋</label>
+      <select id="setScrollPreset">
+        <option value="snappy" data-i18n="preset.snappy">딱딱하게</option>
+        <option value="smooth" data-i18n="preset.smooth">부드럽게</option>
+        <option value="heavy" data-i18n="preset.heavy">무겁게</option>
+        <option value="custom" data-i18n="preset.custom">직접 설정</option>
+      </select>
+    </div>
+    <details class="settings-advanced"><summary data-i18n="settings.advancedToggle">세부 설정</summary>
+<div class="setting-row range-row">
+      <label data-i18n="settings.wheelScale">마우스 휠 배율</label>
+      <input id="setWheelScale" type="range" min="0.2" max="3" step="0.1">
+      <span id="wheelScaleVal" class="range-val"></span>
+    </div>
+    <div class="setting-row range-row">
+      <label data-i18n="settings.touchpadScale">터치패드 배율</label>
+      <input id="setTouchpadScale" type="range" min="0.2" max="3" step="0.1">
+      <span id="touchpadScaleVal" class="range-val"></span>
+    </div>
+    <div class="setting-row range-row">
+      <label data-i18n="settings.smoothScrollMs">부드러운 스크롤 시간 (ms)</label>
+      <input id="setSmoothScrollMs" type="range" min="0" max="600" step="20">
+      <span id="smoothScrollMsVal" class="range-val"></span>
+    </div>
+    <div class="setting-row">
+      <label data-i18n="settings.scrollEasing">스크롤 이징</label>
+      <select id="setScrollEasing">
+        <option value="linear" data-i18n="easing.linear">선형</option>
+        <option value="easeOut" data-i18n="easing.easeOut">easeOut (끝에서 감속)</option>
+        <option value="easeInOut" data-i18n="easing.easeInOut">easeInOut (양끝 감속)</option>
+      </select>
+    </div>
+    <div class="setting-row range-row">
+      <label data-i18n="settings.inertiaFriction">드래그 관성 마찰</label>
+      <input id="setInertiaFriction" type="range" min="0.80" max="0.99" step="0.01">
+      <span id="inertiaFrictionVal" class="range-val"></span>
+    </div>
+    <div class="setting-row range-row">
+      <label data-i18n="settings.keyboardScrollPct">키보드 스크롤 양 (%)</label>
+      <input id="setKeyboardScrollPct" type="range" min="10" max="100" step="5">
+      <span id="keyboardScrollPctVal" class="range-val"></span>
+    </div>
+</details>
+    </div>
+    <div class="settings-section" data-cat="thumbs">
+    <h3 class="setting-group" data-i18n="group.thumbCache">썸네일 캐시 (DB)</h3>
+    <div class="setting-row">
+      <label data-i18n="settings.thumbEncrypt">썸네일 암호화</label>
+      <input id="setThumbEncrypt" type="checkbox">
+    </div>
+    <details class="settings-advanced"><summary data-i18n="settings.advancedToggle">세부 설정</summary>
+<div class="setting-row">
+      <label data-i18n="settings.thumbCapMb">용량 상한 (MB)</label>
+      <input id="setThumbCapMb" type="number" min="10" max="2000" step="10">
+    </div>
+    <div class="setting-row">
+      <label data-i18n="settings.thumbCapCount">개수 상한</label>
+      <input id="setThumbCapCount" type="number" min="100" max="20000" step="100">
+    </div>
+    <div class="setting-row">
+      <label data-i18n="settings.thumbExpireDays">만료 (일)</label>
+      <input id="setThumbExpireDays" type="number" min="1" max="365" step="1">
+    </div>
+    </details>
+<div class="setting-row">
+      <label data-i18n="settings.thumbClearOnExit">종료 시 자동 삭제</label>
+      <input id="setThumbClearOnExit" type="checkbox">
+    </div>
+    <div class="setting-row">
+      <label data-i18n="settings.thumbUsage">현재 사용량</label>
+      <span id="thumbStatsText" class="dim" data-i18n="settings.thumbChecking">확인 중…</span>
+    </div>
+    <div class="setting-actions">
+      <button id="clearThumbsBtn" title="썸네일 캐시 비우기" data-i18n-title="settings.clearThumbs" class="bar-btn danger-action" data-i18n="settings.clearThumbs">썸네일 캐시 비우기</button>
+    </div>
+    </div>
+    <div class="settings-section" data-cat="advanced">
+    <h3 class="setting-group" data-i18n="group.explorerDiag">탐색기·진단</h3>
+    <div class="setting-row">
+      <label data-i18n="settings.contextMenu">탐색기 우클릭 메뉴</label>
+      <span id="contextMenuState" class="dim"></span>
+    </div>
+    <div class="setting-actions">
+      <button id="registerMenuBtn" title="우클릭 메뉴 등록" data-i18n-title="settings.registerMenu" class="bar-btn" data-i18n="settings.registerMenu">우클릭 메뉴 등록</button>
+      <button id="unregisterMenuBtn" title="등록 해제" data-i18n-title="settings.unregisterMenu" class="bar-btn danger-action" data-i18n="settings.unregisterMenu">등록 해제</button>
+    </div>
+    <div class="setting-actions">
+      <button id="clearCacheBtn" title="추출 캐시 비우기" data-i18n-title="settings.clearCache" class="bar-btn danger-action" data-i18n="settings.clearCache">추출 캐시 비우기</button>
+      <button id="openLogBtn" title="진단 로그 열기" data-i18n-title="settings.openLog" class="bar-btn" data-i18n="settings.openLog">진단 로그 열기</button>
+    </div>
+    </div>
+    <div class="settings-section" data-cat="shortcuts">
+    <div class="shortcut-help">
+      <h3 data-i18n="help.title">단축키</h3>
+      <table class="shortcut-table" id="settingsShortcutTable"></table>
+    </div>
+    </div>
+    <div class="settings-section" data-cat="about">
+    <div class="about-box">
+      <h3>ViewShelf <span id="appVersion">—</span></h3>
+      <p class="dim" data-i18n="about.tagline">로컬 이미지 컬렉션 뷰어 (포터블 단일 실행파일)</p>
+      <p><button class="support-btn" data-support-link title="Buy Me a Coffee 후원 (외부 브라우저)" data-i18n-title="support.title">☕ <span data-i18n="support.label">Buy Me a Coffee 후원</span></button></p>
+      <h3 class="setting-group" data-i18n="about.7zipTitle">7-Zip 고지</h3>
+      <p data-i18n="about.7zipBody">압축 해제: Igor Pavlov의 7-Zip 26.06 (x64) 콘솔 바이너리(7z.exe·7z.dll) 내장. GNU LGPL(일부 unRAR 제한, 일부 BSD 2/3-Clause). unRAR 제한으로 RAR 압축 알고리즘 재현 불가 — 해제 전용.</p>
+      <p><span data-i18n="about.7zipSource">소스 및 라이선스 전문: </span><span class="about-url">https://www.7-zip.org/</span></p>
+      <h3 class="setting-group" data-i18n="about.appLicenseTitle">ViewShelf 라이선스</h3>
+      <p data-i18n="about.appLicenseBody">MIT License. Copyright (c) 2026 ViewShelf contributors. 사용·복제·수정·배포 가능, 저작권 및 라이선스 고지 포함 조건. 무보증.</p>
+      <h3 class="setting-group" data-i18n="about.cratesTitle">Rust 크레이트 라이선스</h3>
+      <p class="dim" data-i18n="about.cratesBody">의존 크레이트와 라이선스 목록. 전문은 crates.io 각 패키지 참조.</p>
+      <details>
+        <summary data-i18n="about.cratesSummary">크레이트 목록 보기</summary>
+        <pre id="crateLicenses" class="crate-licenses">adler2 2.0.1 — 0BSD OR MIT OR Apache-2.0
+aead 0.5.2 — MIT OR Apache-2.0
+aho-corasick 1.1.5 — Unlicense OR MIT
+alloc-no-stdlib 2.0.4 — BSD-3-Clause
+alloc-no-stdlib 3.0.0 — BSD-3-Clause
+alloc-stdlib 0.2.4 — BSD-3-Clause
+alloc-stdlib 0.3.0 — BSD-3-Clause
+anyhow 1.0.105 — MIT OR Apache-2.0
+async-broadcast 0.7.2 — MIT OR Apache-2.0
+async-channel 2.5.0 — Apache-2.0 OR MIT
+async-executor 1.14.1 — Apache-2.0 OR MIT
+async-io 2.7.0 — Apache-2.0 OR MIT
+async-lock 3.5.0 — Apache-2.0 OR MIT
+async-process 2.6.0 — Apache-2.0 OR MIT
+async-recursion 1.2.0 — MIT OR Apache-2.0
+async-signal 0.2.15 — Apache-2.0 OR MIT
+async-task 4.8.0 — Apache-2.0 OR MIT
+async-trait 0.1.92 — MIT OR Apache-2.0
+atk 0.19.0 — MIT
+atk-sys 0.19.0 — MIT
+atomic-waker 1.1.2 — Apache-2.0 OR MIT
+autocfg 1.5.2 — Apache-2.0 OR MIT
+base64 0.21.7 — MIT OR Apache-2.0
+base64 0.22.1 — MIT OR Apache-2.0
+base64 0.23.1 — MIT OR Apache-2.0
+bit-set 0.11.1 — Apache-2.0 OR MIT
+bit-vec 0.10.2 — Apache-2.0 OR MIT
+bitflags 2.13.2 — MIT OR Apache-2.0
+block-buffer 0.10.4 — MIT OR Apache-2.0
+block-buffer 0.12.3 — MIT OR Apache-2.0
+block2 0.6.2 — MIT
+blocking 1.7.0 — Apache-2.0 OR MIT
+brotli 9.1.6 — BSD-3-Clause AND MIT
+brotli-decompressor 5.0.3 — BSD-3-Clause/MIT
+brotli-decompressor 6.4.2 — BSD-3-Clause/MIT
+bumpalo 3.20.4 — MIT OR Apache-2.0
+bytemuck 1.25.2 — Zlib OR Apache-2.0 OR MIT
+byteorder 1.5.1 — Unlicense OR MIT
+byteorder-lite 0.1.0 — Unlicense OR MIT
+bytes 1.12.2 — MIT
+cairo-rs 0.22.11 — MIT
+cairo-sys-rs 0.22.9 — MIT
+camino 1.2.6 — MIT OR Apache-2.0
+cargo-platform 0.3.5 — MIT OR Apache-2.0
+cargo_metadata 0.23.1 — MIT
+cargo_toml 1.0.1 — Apache-2.0 OR MIT
+cc 1.15.0 — MIT OR Apache-2.0
+cesu8 1.1.0 — Apache-2.0/MIT
+cfb 0.14.0 — MIT
+cfg-expr 0.20.11 — MIT OR Apache-2.0
+cfg-if 1.0.5 — MIT OR Apache-2.0
+chacha20 0.9.1 — Apache-2.0 OR MIT
+chacha20poly1305 0.10.1 — Apache-2.0 OR MIT
+cipher 0.4.4 — MIT OR Apache-2.0
+color_quant 1.1.0 — MIT
+combine 4.6.10 — MIT
+concurrent-queue 2.5.0 — Apache-2.0 OR MIT
+const-oid 0.10.3 — Apache-2.0 OR MIT
+cookie 0.18.4 — MIT OR Apache-2.0
+core-foundation 0.10.1 — MIT OR Apache-2.0
+core-foundation-sys 0.8.7 — MIT OR Apache-2.0
+core-graphics 0.25.0 — MIT OR Apache-2.0
+core-graphics-types 0.2.0 — MIT OR Apache-2.0
+core_detect 1.0.0 — MIT/Apache-2.0
+cpufeatures 0.2.17 — MIT OR Apache-2.0
+cpufeatures 0.3.2 — MIT OR Apache-2.0
+crc32fast 1.5.6 — MIT OR Apache-2.0
+crossbeam-channel 0.5.17 — MIT OR Apache-2.0
+crossbeam-deque 0.8.8 — MIT OR Apache-2.0
+crossbeam-epoch 0.9.21 — MIT OR Apache-2.0
+crossbeam-utils 0.8.23 — MIT OR Apache-2.0
+crypto-common 0.1.7 — MIT OR Apache-2.0
+crypto-common 0.2.2 — MIT OR Apache-2.0
+cssparser 0.38.0 — MPL-2.0
+cssparser-macros 0.7.1 — MPL-2.0
+ctor 1.0.15 — Apache-2.0 OR MIT
+darling 0.24.1 — MIT
+darling_core 0.24.1 — MIT
+darling_macro 0.24.1 — MIT
+dbus 0.9.12 — Apache-2.0/MIT
+deranged 0.5.9 — MIT OR Apache-2.0
+derive_more 2.1.1 — MIT
+derive_more-impl 2.1.1 — MIT
+digest 0.10.7 — MIT OR Apache-2.0
+digest 0.11.3 — MIT OR Apache-2.0
+dirs 7.0.0 — MIT OR Apache-2.0
+dirs-sys 0.5.0 — MIT OR Apache-2.0
+dispatch2 0.3.1 — Zlib OR Apache-2.0 OR MIT
+displaydoc 0.2.7 — MIT OR Apache-2.0
+dlopen2 0.8.2 — MIT
+dlopen2_derive 0.4.3 — MIT
+dom_query 0.30.1 — MIT
+dpi 0.1.2 — Apache-2.0 AND MIT
+dtoa 1.0.11 — MIT OR Apache-2.0
+dtoa-short 0.3.5 — MPL-2.0
+dunce 1.0.5 — CC0-1.0 OR MIT-0 OR Apache-2.0
+dyn-clone 1.0.20 — MIT OR Apache-2.0
+either 1.19.0 — MIT OR Apache-2.0
+embed-resource 3.0.12 — MIT
+embed_plist 1.2.2 — MIT OR Apache-2.0
+encoding_rs 0.8.44 — (Apache-2.0 OR MIT) AND BSD-3-Clause
+endi 1.1.1 — MIT
+enumflags2 0.7.12 — MIT OR Apache-2.0
+enumflags2_derive 0.7.12 — MIT OR Apache-2.0
+equivalent 1.0.3 — Apache-2.0 OR MIT
+erased-serde 0.4.12 — MIT OR Apache-2.0
+errno 0.3.15 — MIT OR Apache-2.0
+event-listener 5.4.2 — Apache-2.0 OR MIT
+event-listener-strategy 0.5.4 — Apache-2.0 OR MIT
+fallible-iterator 0.3.0 — MIT/Apache-2.0
+fallible-streaming-iterator 0.1.9 — MIT/Apache-2.0
+fastrand 2.5.0 — Apache-2.0 OR MIT
+fdeflate 0.3.7 — MIT OR Apache-2.0
+field-offset 0.3.7 — MIT OR Apache-2.0
+find-msvc-tools 0.1.18 — MIT OR Apache-2.0
+flate2 1.1.11 — MIT OR Apache-2.0
+fnv 1.0.7 — Apache-2.0 / MIT
+foldhash 0.1.5 — Zlib
+foldhash 0.2.0 — Zlib
+foreign-types 0.5.0 — MIT/Apache-2.0
+foreign-types-macros 0.2.4 — MIT/Apache-2.0
+foreign-types-shared 0.3.1 — MIT/Apache-2.0
+form_urlencoded 1.2.3 — MIT OR Apache-2.0
+futures-channel 0.3.34 — MIT OR Apache-2.0
+futures-core 0.3.34 — MIT OR Apache-2.0
+futures-executor 0.3.34 — MIT OR Apache-2.0
+futures-io 0.3.34 — MIT OR Apache-2.0
+futures-lite 2.7.0 — Apache-2.0 OR MIT
+futures-macro 0.3.34 — MIT OR Apache-2.0
+futures-sink 0.3.34 — MIT OR Apache-2.0
+futures-task 0.3.34 — MIT OR Apache-2.0
+futures-util 0.3.34 — MIT OR Apache-2.0
+gdk 0.19.0 — MIT
+gdk-pixbuf 0.22.11 — MIT
+gdk-pixbuf-sys 0.22.9 — MIT
+gdk-sys 0.19.0 — MIT
+gdkwayland-sys 0.19.0 — MIT
+gdkx11 0.19.0 — MIT
+gdkx11-sys 0.19.0 — MIT
+generic-array 0.14.7 — MIT
+getrandom 0.2.17 — MIT OR Apache-2.0
+getrandom 0.3.4 — MIT OR Apache-2.0
+getrandom 0.4.4 — MIT OR Apache-2.0
+gif 0.14.2 — MIT OR Apache-2.0
+gio 0.22.11 — MIT
+gio-sys 0.22.11 — MIT
+glib 0.22.11 — MIT
+glib-macros 0.22.11 — MIT
+glib-sys 0.22.11 — MIT
+glob 0.3.4 — MIT OR Apache-2.0
+gobject-sys 0.22.9 — MIT
+gtk 0.19.0 — MIT
+gtk-sys 0.19.0 — MIT
+gtk3-macros 0.19.0 — MIT
+hashbrown 0.12.3 — MIT OR Apache-2.0
+hashbrown 0.15.5 — MIT OR Apache-2.0
+hashbrown 0.17.2 — MIT OR Apache-2.0
+hashlink 0.10.0 — MIT OR Apache-2.0
+heck 0.5.0 — MIT OR Apache-2.0
+hermit-abi 0.5.3 — MIT OR Apache-2.0
+hex 0.4.3 — MIT OR Apache-2.0
+html5ever 0.40.1 — MIT OR Apache-2.0
+http 1.6.0 — MIT OR Apache-2.0
+http-body 1.1.0 — MIT
+http-body-util 0.1.5 — MIT
+http-range 0.1.7 — MIT
+httparse 1.10.1 — MIT OR Apache-2.0
+hybrid-array 0.4.16 — MIT OR Apache-2.0
+hyper 1.13.1 — MIT
+hyper-util 0.1.22 — MIT
+ico 0.6.0 — MIT
+icu_collections 2.4.0 — Unicode-3.0
+icu_locale_core 2.4.0 — Unicode-3.0
+icu_normalizer 2.4.0 — Unicode-3.0
+icu_normalizer_data 2.4.0 — Unicode-3.0
+icu_properties 2.4.0 — Unicode-3.0
+icu_properties_data 2.4.0 — Unicode-3.0
+icu_provider 2.4.0 — Unicode-3.0
+ident_case 1.0.1 — MIT/Apache-2.0
+idna 1.1.0 — MIT OR Apache-2.0
+idna_adapter 1.2.2 — Apache-2.0 OR MIT
+image 0.25.10 — MIT OR Apache-2.0
+image-webp 0.2.5 — MIT OR Apache-2.0
+indexmap 1.9.3 — Apache-2.0 OR MIT
+indexmap 2.15.0 — Apache-2.0 OR MIT
+infer 0.22.0 — MIT
+inout 0.1.4 — MIT OR Apache-2.0
+ipnet 2.12.3 — MIT OR Apache-2.0
+itoa 1.0.19 — MIT OR Apache-2.0
+javascriptcore-rs 2.1.0 — MIT
+javascriptcore-rs-sys 2.1.0 — MIT
+jni 0.21.1 — MIT/Apache-2.0
+jni-sys 0.3.1 — MIT OR Apache-2.0
+jni-sys 0.4.1 — MIT OR Apache-2.0
+jni-sys-macros 0.4.1 — MIT OR Apache-2.0
+js-sys 0.3.108 — MIT OR Apache-2.0
+json-patch 5.0.0 — MIT/Apache-2.0
+jsonptr 0.8.2 — MIT OR Apache-2.0
+jxl-bitstream 1.1.0 — MIT OR Apache-2.0
+jxl-coding 1.0.1 — MIT OR Apache-2.0
+jxl-color 0.11.0 — MIT OR Apache-2.0
+jxl-frame 0.13.3 — MIT OR Apache-2.0
+jxl-grid 0.6.2 — MIT OR Apache-2.0
+jxl-image 0.13.0 — MIT OR Apache-2.0
+jxl-jbr 0.2.1 — MIT OR Apache-2.0
+jxl-modular 0.11.3 — MIT OR Apache-2.0
+jxl-oxide 0.12.6 — MIT OR Apache-2.0
+jxl-oxide-common 1.0.0 — MIT OR Apache-2.0
+jxl-render 0.12.4 — MIT OR Apache-2.0
+jxl-threadpool 1.0.0 — MIT OR Apache-2.0
+jxl-vardct 0.11.1 — MIT OR Apache-2.0
+keyboard-types 0.8.3 — MIT OR Apache-2.0
+libappindicator 0.10.0 — Apache-2.0 OR MIT
+libappindicator-sys 0.10.0 — Apache-2.0 OR MIT
+libc 0.2.192 — MIT OR Apache-2.0
+libdbus-sys 0.2.7 — Apache-2.0/MIT
+libloading 0.9.1 — ISC
+libredox 0.1.25 — MIT
+libsqlite3-sys 0.35.0 — MIT
+link-section 0.19.5 — Apache-2.0 OR MIT
+linux-raw-sys 0.12.1 — Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT
+litemap 0.8.3 — Unicode-3.0
+lock_api 0.4.14 — MIT OR Apache-2.0
+log 0.4.35 — MIT OR Apache-2.0
+markup5ever 0.40.0 — MIT OR Apache-2.0
+memchr 2.8.4 — Unlicense OR MIT
+memoffset 0.9.1 — MIT
+mime 0.3.18 — MIT OR Apache-2.0
+miniz_oxide 0.8.9 — MIT OR Zlib OR Apache-2.0
+miniz_oxide 0.9.1 — MIT OR Zlib OR Apache-2.0
+mio 1.2.6 — MIT
+moxcms 0.8.2 — BSD-3-Clause OR Apache-2.0
+muda 0.22.3 — Apache-2.0 OR MIT
+multiversion_no_op 1.0.0 — Apache-2.0 OR MIT
+ndk 0.9.0 — MIT OR Apache-2.0
+ndk-context 0.1.1 — MIT OR Apache-2.0
+ndk-sys 0.6.0+11769913 — MIT OR Apache-2.0
+new_debug_unreachable 1.0.6 — MIT
+num-conv 0.2.2 — MIT OR Apache-2.0
+num-traits 0.2.19 — MIT OR Apache-2.0
+num_enum 0.7.6 — BSD-3-Clause OR MIT OR Apache-2.0
+num_enum_derive 0.7.6 — BSD-3-Clause OR MIT OR Apache-2.0
+objc2 0.6.5 — MIT
+objc2-app-kit 0.3.2 — Zlib OR Apache-2.0 OR MIT
+objc2-cloud-kit 0.3.2 — Zlib OR Apache-2.0 OR MIT
+objc2-core-data 0.3.2 — Zlib OR Apache-2.0 OR MIT
+objc2-core-foundation 0.3.2 — Zlib OR Apache-2.0 OR MIT
+objc2-core-graphics 0.3.2 — Zlib OR Apache-2.0 OR MIT
+objc2-core-image 0.3.2 — Zlib OR Apache-2.0 OR MIT
+objc2-core-location 0.3.2 — Zlib OR Apache-2.0 OR MIT
+objc2-core-text 0.3.2 — Zlib OR Apache-2.0 OR MIT
+objc2-encode 4.1.0 — MIT
+objc2-exception-helper 0.1.1 — Zlib OR Apache-2.0 OR MIT
+objc2-foundation 0.3.2 — MIT
+objc2-io-surface 0.3.2 — Zlib OR Apache-2.0 OR MIT
+objc2-quartz-core 0.3.2 — Zlib OR Apache-2.0 OR MIT
+objc2-ui-kit 0.3.2 — Zlib OR Apache-2.0 OR MIT
+objc2-uniform-type-identifiers 0.3.2 — Zlib OR Apache-2.0 OR MIT
+objc2-user-notifications 0.3.2 — Zlib OR Apache-2.0 OR MIT
+objc2-web-kit 0.3.2 — Zlib OR Apache-2.0 OR MIT
+once_cell 1.21.4 — MIT OR Apache-2.0
+opaque-debug 0.3.1 — MIT OR Apache-2.0
+option-ext 0.2.0 — MPL-2.0
+ordered-stream 0.2.1 — MIT OR Apache-2.0
+pango 0.22.9 — MIT
+pango-sys 0.22.11 — MIT
+parking 2.2.1 — Apache-2.0 OR MIT
+parking_lot 0.12.5 — MIT OR Apache-2.0
+parking_lot_core 0.9.12 — MIT OR Apache-2.0
+percent-encoding 2.3.2 — MIT OR Apache-2.0
+phf 0.14.0 — MIT
+phf_codegen 0.14.0 — MIT
+phf_generator 0.14.0 — MIT
+phf_macros 0.14.0 — MIT
+phf_shared 0.14.0 — MIT
+pin-project-lite 0.2.19 — Apache-2.0 OR MIT
+piper 0.2.5 — MIT OR Apache-2.0
+pkg-config 0.3.34 — MIT OR Apache-2.0
+plist 1.11.0 — MIT
+png 0.18.1 — MIT OR Apache-2.0
+polling 3.12.0 — Apache-2.0 OR MIT
+poly1305 0.8.0 — Apache-2.0 OR MIT
+potential_utf 0.1.6 — Unicode-3.0
+powerfmt 0.2.1 — MIT OR Apache-2.0
+precomputed-hash 0.1.1 — MIT
+proc-macro-crate 3.5.0 — MIT OR Apache-2.0
+proc-macro2 1.0.107 — MIT OR Apache-2.0
+pxfm 0.2.4 — BSD-3-Clause OR Apache-2.0
+quick-error 2.0.1 — MIT/Apache-2.0
+quick-xml 0.42.0 — MIT
+quote 1.0.47 — MIT OR Apache-2.0
+r-efi 5.3.0 — MIT OR Apache-2.0 OR LGPL-2.1-or-later
+r-efi 7.2.0 — MIT OR Apache-2.0 OR LGPL-2.1-or-later
+rand_core 0.6.4 — MIT OR Apache-2.0
+raw-window-handle 0.6.2 — MIT OR Apache-2.0 OR Zlib
+rayon 1.12.0 — MIT OR Apache-2.0
+rayon-core 1.13.0 — MIT OR Apache-2.0
+redox_syscall 0.5.18 — MIT
+redox_users 0.5.3 — MIT
+regex 1.13.2 — MIT OR Apache-2.0
+regex-automata 0.4.19 — MIT OR Apache-2.0
+regex-syntax 0.8.12 — MIT OR Apache-2.0
+reqwest 0.13.5 — MIT OR Apache-2.0
+rfd 0.18.0 — MIT
+rusqlite 0.37.0 — MIT
+rustc-hash 2.1.5 — Apache-2.0 OR MIT
+rustc_version 0.4.1 — MIT OR Apache-2.0
+rustix 1.1.7 — Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT
+rustversion 1.0.23 — MIT OR Apache-2.0
+same-file 1.0.6 — Unlicense/MIT
+schemars 0.8.22 — MIT
+schemars_derive 0.8.22 — MIT
+scopeguard 1.2.0 — MIT OR Apache-2.0
+selectors 0.41.0 — MPL-2.0
+semver 1.0.28 — MIT OR Apache-2.0
+serde 1.0.230 — MIT OR Apache-2.0
+serde-untagged 0.1.9 — MIT OR Apache-2.0
+serde_core 1.0.230 — MIT OR Apache-2.0
+serde_derive 1.0.230 — MIT OR Apache-2.0
+serde_derive_internals 0.29.1 — MIT OR Apache-2.0
+serde_json 1.0.157 — MIT OR Apache-2.0
+serde_repr 0.1.21 — MIT OR Apache-2.0
+serde_spanned 1.1.3 — MIT OR Apache-2.0
+serde_with 3.25.0 — MIT OR Apache-2.0
+serde_with_macros 3.25.0 — MIT OR Apache-2.0
+serialize-to-javascript 0.1.2 — MIT OR Apache-2.0
+serialize-to-javascript-impl 0.1.2 — MIT OR Apache-2.0
+servo_arc 0.5.0 — MIT OR Apache-2.0
+sha2 0.10.9 — MIT OR Apache-2.0
+sha2 0.11.3 — MIT OR Apache-2.0
+shlex 2.0.1 — MIT OR Apache-2.0
+signal-hook-registry 1.4.9 — MIT OR Apache-2.0
+simd-adler32 0.3.10 — MIT
+simdutf8 0.1.5 — MIT OR Apache-2.0
+siphasher 1.0.6 — MIT OR Apache-2.0
+slab 0.4.12 — MIT
+smallvec 1.16.7 — MIT OR Apache-2.0
+socket2 0.6.7 — MIT OR Apache-2.0
+soup3 0.9.0 — MIT
+soup3-sys 0.9.0 — MIT
+stable_deref_trait 1.2.1 — MIT OR Apache-2.0
+static_vcruntime 3.0.0 — MIT OR Apache-2.0 OR Zlib
+string_cache 0.11.0 — MIT OR Apache-2.0
+string_cache_codegen 0.11.2 — MIT OR Apache-2.0
+strsim 0.11.1 — MIT
+subtle 2.6.1 — BSD-3-Clause
+swift-rs 1.0.9 — MIT OR Apache-2.0
+syn 2.0.119 — MIT OR Apache-2.0
+syn 3.0.10 — MIT OR Apache-2.0
+sync_wrapper 1.0.3 — Apache-2.0
+synstructure 0.14.0 — MIT
+system-deps 7.0.8 — MIT OR Apache-2.0
+system-deps 9.0.1 — MIT OR Apache-2.0
+tao 0.38.0 — Apache-2.0
+tao-macros 0.1.4 — MIT OR Apache-2.0
+target-lexicon 0.13.5 — Apache-2.0 WITH LLVM-exception
+tauri 2.13.1 — Apache-2.0 OR MIT
+tauri-build 2.8.1 — Apache-2.0 OR MIT
+tauri-codegen 2.8.1 — Apache-2.0 OR MIT
+tauri-macros 2.8.1 — Apache-2.0 OR MIT
+tauri-plugin 2.8.1 — Apache-2.0 OR MIT
+tauri-plugin-dialog 2.9.0 — Apache-2.0 OR MIT
+tauri-plugin-fs 2.8.0 — Apache-2.0 OR MIT
+tauri-plugin-single-instance 2.5.5 — Apache-2.0 OR MIT
+tauri-runtime 2.13.1 — Apache-2.0 OR MIT
+tauri-runtime-wry 2.14.0 — Apache-2.0 OR MIT
+tauri-utils 2.11.1 — Apache-2.0 OR MIT
+tauri-winres 0.3.7 — MIT
+tempfile 3.27.0 — MIT OR Apache-2.0
+tendril 0.5.1 — MIT OR Apache-2.0
+thiserror 1.0.69 — MIT OR Apache-2.0
+thiserror 2.0.24 — MIT OR Apache-2.0
+thiserror-impl 1.0.69 — MIT OR Apache-2.0
+thiserror-impl 2.0.24 — MIT OR Apache-2.0
+time 0.3.55 — MIT OR Apache-2.0
+time-core 0.1.9 — MIT OR Apache-2.0
+time-macros 0.2.32 — MIT OR Apache-2.0
+tinystr 0.8.5 — Unicode-3.0
+tokio 1.55.0 — MIT
+tokio-util 0.7.20 — MIT
+toml 1.2.3+spec-1.1.0 — MIT OR Apache-2.0
+toml_datetime 1.1.3+spec-1.1.0 — MIT OR Apache-2.0
+toml_edit 0.25.22+spec-1.1.0 — MIT OR Apache-2.0
+toml_parser 1.1.7+spec-1.1.0 — MIT OR Apache-2.0
+toml_writer 1.2.0+spec-1.1.0 — MIT OR Apache-2.0
+tower 0.5.3 — MIT
+tower-http 0.6.11 — MIT
+tower-layer 0.3.3 — MIT
+tower-service 0.3.3 — MIT
+tracing 0.1.45 — MIT
+tracing-attributes 0.1.32 — MIT
+tracing-core 0.1.37 — MIT
+tray-icon 0.27.0 — MIT OR Apache-2.0
+try-lock 0.2.5 — MIT
+typeid 1.0.3 — MIT OR Apache-2.0
+typenum 1.20.1 — MIT OR Apache-2.0
+uds_windows 1.2.1 — MIT
+unicode-ident 1.0.27 — (MIT OR Apache-2.0) AND Unicode-3.0
+unicode-segmentation 1.14.0 — MIT OR Apache-2.0
+universal-hash 0.5.1 — MIT OR Apache-2.0
+url 2.5.9 — MIT OR Apache-2.0
+urlpattern 0.6.0 — MIT
+utf8_iter 1.1.0 — Apache-2.0 OR MIT
+utf_types 1.0.0 — Apache-2.0 OR MIT
+uuid 1.30.0 — Apache-2.0 OR MIT
+vcpkg 0.2.15 — MIT/Apache-2.0
+version-compare 0.2.2 — MIT
+version_check 0.9.5 — MIT/Apache-2.0
+vswhom 0.1.0 — MIT
+vswhom-sys 0.1.3 — MIT
+walkdir 2.5.1 — Unlicense/MIT
+want 0.3.2 — MIT
+wasi 0.11.1+wasi-snapshot-preview1 — Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT
+wasip2 1.0.4+wasi-0.2.12 — Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT
+wasm-bindgen 0.2.131 — MIT OR Apache-2.0
+wasm-bindgen-futures 0.4.81 — MIT OR Apache-2.0
+wasm-bindgen-macro 0.2.131 — MIT OR Apache-2.0
+wasm-bindgen-macro-support 0.2.131 — MIT OR Apache-2.0
+wasm-bindgen-shared 0.2.131 — MIT OR Apache-2.0
+wasm-streams 0.5.0 — MIT OR Apache-2.0
+web-sys 0.3.108 — MIT OR Apache-2.0
+web-time 1.1.0 — MIT OR Apache-2.0
+web_atoms 0.3.0 — MIT OR Apache-2.0
+webkit2gtk 3.1.0 — MIT
+webkit2gtk-sys 3.1.0 — MIT
+webview2-com 0.39.1 — MIT
+webview2-com-macros 0.8.1 — MIT
+webview2-com-sys 0.39.1 — MIT
+weezl 0.1.12 — MIT OR Apache-2.0
+winapi 0.3.9 — MIT/Apache-2.0
+winapi-i686-pc-windows-gnu 0.4.0 — MIT/Apache-2.0
+winapi-util 0.1.11 — Unlicense OR MIT
+winapi-x86_64-pc-windows-gnu 0.4.0 — MIT/Apache-2.0
+window-vibrancy 0.8.1 — Apache-2.0 OR MIT
+windows 0.62.2 — MIT OR Apache-2.0
+windows-collections 0.3.2 — MIT OR Apache-2.0
+windows-core 0.62.2 — MIT OR Apache-2.0
+windows-future 0.3.2 — MIT OR Apache-2.0
+windows-implement 0.60.2 — MIT OR Apache-2.0
+windows-interface 0.59.3 — MIT OR Apache-2.0
+windows-link 0.101.0 — MIT OR Apache-2.0
+windows-link 0.2.1 — MIT OR Apache-2.0
+windows-numerics 0.3.1 — MIT OR Apache-2.0
+windows-result 0.4.1 — MIT OR Apache-2.0
+windows-strings 0.5.1 — MIT OR Apache-2.0
+windows-sys 0.101.0 — MIT OR Apache-2.0
+windows-sys 0.45.0 — MIT OR Apache-2.0
+windows-sys 0.61.2 — MIT OR Apache-2.0
+windows-targets 0.42.2 — MIT OR Apache-2.0
+windows-threading 0.2.1 — MIT OR Apache-2.0
+windows-version 0.1.7 — MIT OR Apache-2.0
+windows_aarch64_gnullvm 0.42.2 — MIT OR Apache-2.0
+windows_aarch64_msvc 0.42.2 — MIT OR Apache-2.0
+windows_i686_gnu 0.42.2 — MIT OR Apache-2.0
+windows_i686_msvc 0.42.2 — MIT OR Apache-2.0
+windows_x86_64_gnu 0.42.2 — MIT OR Apache-2.0
+windows_x86_64_gnullvm 0.42.2 — MIT OR Apache-2.0
+windows_x86_64_msvc 0.42.2 — MIT OR Apache-2.0
+winnow 1.0.5 — MIT
+winreg 0.56.0 — MIT
+wit-bindgen 0.57.1 — Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT
+writeable 0.6.4 — Unicode-3.0
+wry 0.58.2 — Apache-2.0 OR MIT
+x11 2.21.0 — MIT
+x11-dl 2.21.0 — MIT
+yoke 0.8.4 — Unicode-3.0
+yoke-derive 0.8.4 — Unicode-3.0
+zbus 5.19.0 — MIT
+zbus_macros 5.19.0 — MIT
+zbus_names 4.3.5 — MIT
+zcheapstr 1.4.0 — MIT
+zerofrom 0.1.8 — Unicode-3.0
+zerofrom-derive 0.1.8 — Unicode-3.0
+zeroize 1.9.2 — Apache-2.0 OR MIT
+zerotrie 0.2.5 — Unicode-3.0
+zerovec 0.11.9 — Unicode-3.0
+zerovec-derive 0.11.7 — Unicode-3.0
+zlib-rs 0.6.10 — Zlib
+zmij 1.0.23 — MIT
+zune-core 0.5.6 — MIT OR Apache-2.0 OR Zlib
+zune-jpeg 0.5.19 — MIT OR Apache-2.0 OR Zlib
+zvariant 5.15.1 — MIT
+zvariant_derive 5.15.1 — MIT
+zvariant_utils 4.2.0 — MIT</pre>
+      </details>
+    </div>
+    </div>
+    </div>
+  </aside>
+
+  <div id="helpOverlay" class="hidden">
+    <div class="help-box">
+      <header><h2 data-i18n="help.title">단축키</h2><button id="helpCloseBtn" class="bar-btn" title="도움말 닫기 (Esc)" aria-label="도움말 닫기 (Esc)" data-i18n-title="help.closeTitle" data-i18n-aria="help.closeTitle">✕</button></header>
+      <table class="shortcut-table" id="helpShortcutTable"></table>
+    </div>
+  </div>
+
+  <!-- Overlays -->
+  <div id="loadingOverlay" class="hidden">
+    <div class="loading-box">
+      <div id="loadingText" role="status" aria-live="polite">여는 중…</div>
+      <div class="progress-track"><div id="progressBar" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"></div></div>
+      <div id="progressLabel" class="dim"></div>
+      <button id="loadingCancelBtn" title="취소" data-i18n-title="common.cancel" class="bar-btn" data-i18n="common.cancel">취소</button>
+    </div>
+  </div>
+  <div id="toast" class="hidden" role="status" aria-live="polite"></div>
+
+  <!-- Delete confirmation (recycle bin / permanent) -->
+  <div id="deleteOverlay" class="hidden" role="dialog" aria-modal="true" aria-labelledby="deleteTitle">
+    <div class="password-box delete-box">
+      <h2 id="deleteTitle"></h2>
+      <div id="deleteMessage"></div>
+      <div class="password-actions">
+        <button id="deleteCancelBtn" title="취소" data-i18n-title="common.cancel" class="bar-btn" data-i18n="common.cancel">취소</button>
+        <button id="deleteConfirmBtn" class="primary-btn"></button>
+      </div>
+    </div>
+  </div>
+  <nav id="itemContextMenu" class="hidden"></nav>
+  <!-- Rename (single + batch pattern over an editable sheet) -->
+  <div id="renameOverlay" class="hidden">
+    <div class="password-box rename-box">
+      <h2 id="renameTitle"></h2>
+      <div id="renameSingleRow">
+        <input id="renameSingleInput" type="text" maxlength="255" autocomplete="off" spellcheck="false">
+      </div>
+      <div id="renamePattern" class="hidden">
+        <label><span data-i18n="rename.find">찾기</span>
+          <input id="renameFind" type="text" maxlength="255" autocomplete="off" spellcheck="false"></label>
+        <label><span data-i18n="rename.replace">바꾸기</span>
+          <input id="renameReplace" type="text" maxlength="255" autocomplete="off" spellcheck="false"></label>
+        <label><span data-i18n="rename.prefix">접두사 추가</span>
+          <input id="renamePrefix" type="text" maxlength="255" autocomplete="off" spellcheck="false"></label>
+        <label><span data-i18n="rename.suffix">접미사 추가</span>
+          <input id="renameSuffix" type="text" maxlength="255" autocomplete="off" spellcheck="false"></label>
+        <label><span data-i18n="rename.tagFormat">분류 표기</span>
+          <select id="renameTagFormat">
+            <option value="keep" data-i18n="rename.tagKeep">그대로</option>
+            <option value="bracket" data-i18n="rename.tagBracket">[분류] 형식</option>
+            <option value="paren" data-i18n="rename.tagParen">(분류) 형식</option>
+            <option value="corner" data-i18n="rename.tagCorner">【분류】 형식</option>
+            <option value="none" data-i18n="rename.tagNone">분류 제거</option>
+          </select></label>
+        <label class="rename-check">
+          <input id="renameNumbering" type="checkbox">
+          <span data-i18n="rename.numbering">번호 매기기</span>
+          <span data-i18n="rename.numberStart">시작값</span>
+          <input id="renameNumberStart" type="number" value="1" min="0">
+          <span data-i18n="rename.numberPad">자릿수</span>
+          <input id="renameNumberPad" type="number" value="3" min="0" max="10">
+          <select id="renameNumberPosition">
+            <option value="suffix" data-i18n="rename.numberSuffix">뒤에</option>
+            <option value="prefix" data-i18n="rename.numberPrefix">앞에</option>
+          </select></label>
+      </div>
+      <label class="rename-check">
+        <input id="renameIncludeExt" type="checkbox">
+        <span data-i18n="rename.includeExt">확장자까지 변경</span></label>
+      <div id="renameSheetWrap">
+        <div class="rename-sheet-head">
+          <span data-i18n="rename.currentName">현재 이름</span>
+          <span></span>
+          <span data-i18n="rename.newName">새 이름</span>
+          <span id="renameSummary" class="dim"></span>
+        </div>
+        <div id="renameSheet"></div>
+        <div class="rename-sheet-hint dim" data-i18n="rename.sheetHint">셀 직접 편집 · Tab/Enter 이동 · 행 선택 후 붙여넣기</div>
+      </div>
+      <div class="password-actions">
+        <button id="renameCancelBtn" title="취소" data-i18n-title="common.cancel" class="bar-btn" data-i18n="common.cancel">취소</button>
+        <button id="renameApplyBtn" title="적용" data-i18n-title="rename.apply" class="primary-btn" data-i18n="rename.apply">적용</button>
+      </div>
+    </div>
+  </div>
+  <div id="inlineRenameBar" class="hidden">
+    <span id="inlineRenameSummary"></span>
+    <span class="dim" data-i18n="inline.hint">이름 클릭 편집 · Tab 다음 · Enter 아래 · Esc 취소</span>
+    <button id="inlineRenameApplyBtn" title="이름 적용" data-i18n-title="inline.apply" class="primary-btn" data-i18n="inline.apply">이름 적용</button>
+    <button id="inlineRenameCancelBtn" title="편집 취소" data-i18n-title="inline.cancel" class="bar-btn" data-i18n="inline.cancel">편집 취소</button>
+  </div>
+  <div id="undoToast" class="hidden">
+    <span id="undoToastText"></span>
+    <button id="undoBtn" title="되돌리기" data-i18n-title="rename.undo" class="bar-btn" data-i18n="rename.undo">되돌리기</button>
+  </div>
+
+  <!-- Archive password prompt -->
+  <div id="passwordOverlay" class="hidden" role="dialog" aria-modal="true" aria-labelledby="passwordTitle">
+    <div class="password-box">
+      <h2 id="passwordTitle" data-i18n="password.title">비밀번호 필요</h2>
+      <p id="passwordMessage" class="dim"></p>
+      <input id="passwordInput" type="password" maxlength="4096" placeholder="압축파일 비밀번호" aria-label="압축파일 비밀번호" data-i18n-aria="password.inputAria"
+             data-i18n-placeholder="password.placeholder"
+             autocomplete="off" spellcheck="false">
+      <label class="password-remember">
+        <input id="passwordRemember" type="checkbox"> <span data-i18n="password.remember">비밀번호 저장</span>
+      </label>
+      <div class="password-actions">
+        <button id="passwordCancelBtn" title="취소" data-i18n-title="common.cancel" class="bar-btn" data-i18n="common.cancel">취소</button>
+        <button id="passwordSubmitBtn" title="열기" data-i18n-title="password.open" class="primary-btn" data-i18n="password.open">열기</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Gamma correction filter (feComponentTransfer table set from JS) -->
+  <svg width="0" height="0" style="position:absolute" aria-hidden="true">
+    <filter id="gammaFilter" color-interpolation-filters="sRGB">
+      <feComponentTransfer>
+        <feFuncR id="gammaFuncR" type="table" tableValues="0 1"/>
+        <feFuncG id="gammaFuncG" type="table" tableValues="0 1"/>
+        <feFuncB id="gammaFuncB" type="table" tableValues="0 1"/>
+      </feComponentTransfer>
+    </filter>
+  </svg>
+
+  <script src="core.js"></script>
+  <script src="bridge.js"></script>
+  <script type="module" src="js/main.js"></script>
+  <div id="dropOverlay" class="hidden" data-i18n="drop.hint">놓으면 열기</div>
+</body>
+</html>

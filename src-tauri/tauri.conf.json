@@ -1,0 +1,43 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "ViewShelf",
+  "version": "2.7.7",
+  "identifier": "kr.viewshelf.app",
+  "build": {
+    "frontendDist": "../src"
+  },
+  "app": {
+    "withGlobalTauri": true,
+    "windows": [
+      {
+        "label": "main",
+        "title": "ViewShelf",
+        "width": 1280,
+        "height": 900,
+        "minWidth": 480,
+        "minHeight": 360,
+        "resizable": true,
+        "dragDropEnabled": true,
+        "transparent": true
+      }
+    ],
+    "security": {
+      "csp": "default-src 'self'; img-src 'self' asset: http://asset.localhost data: blob:; style-src 'self' 'unsafe-inline'; script-src 'self'; object-src 'none'; base-uri 'self'",
+      "assetProtocol": {
+        "enable": true,
+        "scope": []
+      }
+    }
+  },
+  "bundle": {
+    "active": false,
+    "publisher": "ViewShelf",
+    "copyright": "Copyright © 2026 ViewShelf",
+    "shortDescription": "Portable viewer for image collections",
+    "longDescription": "ViewShelf is a portable viewer for image collections: ZIP/CBZ/RAR/CBR/7z/CB7/TAR archives (including split volumes and nested archives) and image folders, with library browsing, cover thumbnails, and resume.",
+    "icon": [
+      "icons/icon.ico",
+      "icons/icon.png"
+    ]
+  }
+}

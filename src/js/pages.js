@@ -1,0 +1,304 @@
+/* Streaming page loader + display/original variant (maxDim) wiring. */
+// <imports>
+import { t } from './i18n.js';
+import { PasswordCancelled, withPasswordRetry } from './password.js';
+import { $, els, hooks, reader, settings, zoom } from './state.js';
+import { friendlyError, logEvent, toast } from './util.js';
+import { bucketMaxDim } from './virtual.js';
+// </imports>
+
+/* ---------- streaming page loader ----------
+   Archive books open from the entry listing only; page images are
+   extracted on demand. Priority: the page on screen (urgent) preempts
+   prefetch, and jumping cancels whatever extraction is in flight.
+   Requests are batched into one backend call (one 7z run), which keeps
+   solid 7z/RAR windows to a single pass over the solid block. */
+/* ---------- page image variants (display downscale vs original) ----------
+   Streaming pages can be extracted at a display size (backend
+   PageRequest.maxDim, bucketed from viewport x devicePixelRatio) or
+   at original size. Original is required for fit-original, zoom > 1,
+   and the magnifier; fit modes and scroll mode use the display
+   variant. Each page keeps every fetched variant URL (page.urls);
+   page.url/page.urlVariant mirror the best one for legacy checks.
+   Folder books arrive with original asset URLs and are not
+   downscaled (no backend extraction step to cap). */
+export const ORIGINAL_VARIANT = { key: 'original', maxDim: null, rank: Infinity };
+export function displayVariant(needPx) {
+  const maxDim = bucketMaxDim(needPx);
+  return { key: `d${maxDim}`, maxDim, rank: maxDim };
+}
+export function variantRank(key) {
+  if (key === 'original') return Infinity;
+  return parseInt(String(key || '').slice(1), 10) || 0;
+}
+function refreshPageUrl(page) {
+  let bestKey = null;
+  let bestUrl = null;
+  for (const [key, url] of Object.entries(page.urls || {})) {
+    if (url && (bestKey === null || variantRank(key) > variantRank(bestKey))) {
+      bestKey = key;
+      bestUrl = url;
+    }
+  }
+  page.url = bestUrl;
+  page.urlVariant = bestKey;
+}
+export function initPageVariants(pages) {
+  for (const page of pages || []) {
+    page.urls = page.urls || {};
+    if (page.url && !page.urls.original) page.urls.original = page.url;
+    refreshPageUrl(page);
+  }
+}
+export function pageBestUrl(page) {
+  if (!page) return null;
+  if (!page.urls) initPageVariants([page]);
+  return page.url || null;
+}
+export function pageSatisfies(page, variant) {
+  return !!page && variantRank(page.urlVariant) >= variant.rank;
+}
+export function storePageUrl(page, variant, url) {
+  page.urls = page.urls || {};
+  page.urls[variant.key] = url;
+  page.failed = false;
+  if (page._variantFailed === variant.key) page._variantFailed = null;
+  refreshPageUrl(page);
+}
+export function dropPageUrl(page, key) {
+  if (page && page.urls && key) delete page.urls[key];
+  if (page) refreshPageUrl(page);
+}
+/* Which variant the current view needs. Preload ignores transient
+   zoom (next pages at display size; zooming into them upgrades). */
+export function desiredVariant(opts = {}) {
+  const dpr = window.devicePixelRatio || 1;
+  const estRatio = (reader && reader.sampleRatio) || 1.4; // height/width
+  const tallFactor = Math.max(estRatio, 1);
+  // Backend maxDim caps the LONG side. For very tall pages the
+  // largest bucket would shrink the width far below display size;
+  // those pages are better served original than blurred.
+  const widthGuard = (dispW) => {
+    const variant = displayVariant(dispW * tallFactor * dpr);
+    return variant.maxDim < dispW * dpr * estRatio * 0.5
+      ? ORIGINAL_VARIANT : variant;
+  };
+  if (reader && reader.mode === 'webtoon') {
+    const colW = Math.min(settings.webtoonWidth || 900,
+      els.webtoonStage.clientWidth || settings.webtoonWidth || 900);
+    return widthGuard(colW);
+  }
+  if (settings.fit === 'original' || settings.magnifier
+      || (!opts.forPreload && zoom > 1)) {
+    return ORIGINAL_VARIANT;
+  }
+  const w = els.bookStage.clientWidth || window.innerWidth || 1280;
+  const h = els.bookStage.clientHeight || window.innerHeight || 800;
+  const dispW = w / (settings.spread ? 2 : 1);
+  let need;
+  if (settings.fit === 'width') return widthGuard(dispW);
+  else if (settings.fit === 'height') {
+    need = h * Math.min(Math.max(1 / estRatio, 1), 2) * dpr;
+  } else need = Math.max(dispW, h) * dpr; // fit screen (contain)
+  return displayVariant(need);
+}
+function markVariantFailed(book, indices, variant) {
+  for (const i of indices) {
+    const page = book.pages[i];
+    if (!page) continue;
+    page._variantFailed = variant.key;
+    // A failed upgrade must not blank a page that already shows a
+    // smaller variant; only url-less pages become click-to-retry.
+    if (!pageBestUrl(page)) page.failed = true;
+  }
+}
+
+export let pageLoadGen = 0;
+export const pageQueue = [];
+export let pageActive = null;
+
+export function setPageLoading(on) {
+  const el = $('pageLoading');
+  if (el) el.classList.toggle('hidden', !on);
+}
+export function cancelPageWork() {
+  pageLoadGen += 1;
+  while (pageQueue.length) pageQueue.shift().resolve();
+  if (pageActive) {
+    pageActive.cancelled = true;
+    window.viewer.cancelPages().catch(() => {});
+  }
+  setPageLoading(false);
+}
+export function ensurePages(indices, urgent = false, variant = desiredVariant()) {
+  if (!reader || !reader.streaming) return Promise.resolve();
+  const alreadyQueued = (i) => (pageActive && pageActive.book === reader
+      && pageActive.variant.rank >= variant.rank
+      && pageActive.indices.includes(i))
+    || pageQueue.some((task) => task.book === reader
+      && task.variant.rank >= variant.rank && task.indices.includes(i));
+  const missing = [...new Set(indices)]
+    .filter((i) => {
+      if (i < 0 || i >= reader.pages.length) return false;
+      const page = reader.pages[i];
+      if (pageSatisfies(page, variant)) return false;
+      if (page._variantFailed === variant.key) return false;
+      if (page.failed && !pageBestUrl(page)) return false;
+      if (alreadyQueued(i)) return false;
+      return true;
+    });
+  if (!missing.length) return Promise.resolve();
+  // Bound the queue: drop oldest non-urgent prefetch tasks.
+  while (pageQueue.length >= 64) {
+    const at = pageQueue.findIndex((task) => !task.urgent);
+    if (at < 0) break;
+    pageQueue.splice(at, 1)[0].resolve();
+  }
+  return new Promise((resolve) => {
+    pageQueue.push({
+      indices: missing, urgent, variant, resolve,
+      gen: pageLoadGen, book: reader,
+    });
+    if (urgent && pageActive && !pageActive.urgent
+        && missing.some((i) => !pageActive.indices.includes(i)
+          || pageActive.variant.rank < variant.rank)) {
+      // User-visible page preempts prefetch: kill its 7z child now.
+      pageActive.cancelled = true;
+      window.viewer.cancelPages().catch(() => {});
+    }
+    pumpPageQueue();
+  });
+}
+export async function pumpPageQueue() {
+  if (pageActive) return;
+  // Drop stale tasks (book changed / jump cancelled them).
+  for (let i = pageQueue.length - 1; i >= 0; i -= 1) {
+    if (pageQueue[i].gen !== pageLoadGen || pageQueue[i].book !== reader) {
+      pageQueue.splice(i, 1)[0].resolve();
+    }
+  }
+  if (!pageQueue.length) { setPageLoading(false); return; }
+  pageQueue.sort((a, b) => Number(b.urgent) - Number(a.urgent));
+  const batch = [pageQueue.shift()];
+  const indices = [...batch[0].indices];
+  // Merge queued work into the same extraction run (cap the window so a
+  // huge prefetch never delays the next urgent page for long).
+  while (pageQueue.length && indices.length < 8) {
+    const next = pageQueue[0];
+    if (next.book !== batch[0].book) break;
+    if (next.variant.key !== batch[0].variant.key) break;
+    batch.push(pageQueue.shift());
+    for (const i of next.indices) if (!indices.includes(i)) indices.push(i);
+  }
+  // Dequeue recheck: pages satisfied/failed since queueing drop out.
+  for (let i = indices.length - 1; i >= 0; i -= 1) {
+    const page = batch[0].book.pages[indices[i]];
+    if (!page || pageSatisfies(page, batch[0].variant)
+        || page._variantFailed === batch[0].variant.key) indices.splice(i, 1);
+  }
+  if (!indices.length) {
+    for (const task of batch) task.resolve();
+    return pumpPageQueue();
+  }
+  const active = {
+    indices, urgent: batch.some((t) => t.urgent), cancelled: false,
+    book: batch[0].book, variant: batch[0].variant,
+  };
+  pageActive = active;
+  if (active.urgent || (reader && active.indices.includes(reader.page))) setPageLoading(true);
+  try {
+    const requests = indices.map((i) => ({
+      index: i, entry: active.book.pages[i].entry,
+      size: active.book.pages[i].size || 0,
+      // Display variant only; original requests omit maxDim entirely.
+      ...(active.variant.maxDim ? { maxDim: active.variant.maxDim } : {}),
+      ...(active.book.pages[i]._forceRetry ? { force: true } : {}),
+    }));
+    for (const i of indices) active.book.pages[i]._forceRetry = false;
+    const fetchPages = () => {
+      // A backend call that never settles must not wedge the queue
+      // (and every later page) forever. Generous: solid archives can
+      // legitimately take minutes. The password prompt itself is
+      // outside this race, so typing time never counts. The timer
+      // MUST be cleared when the call settles: left running, it
+      // would fire minutes after a successful extraction and cancel
+      // whatever unrelated extraction is in flight then.
+      let timer = null;
+      const timeout = new Promise((_, reject) => {
+        timer = setTimeout(() => {
+          window.viewer.cancelPages().catch(() => {});
+          reject(new Error('PAGE_EXTRACT_TIMEOUT')); // internal token, classified in util.errorKind
+        }, 300000);
+      });
+      return Promise.race([
+        window.viewer.getPages(
+          active.book.item.path, requests, active.book.item.nestedEntry || null,
+        ),
+        timeout,
+      ]).finally(() => clearTimeout(timer));
+    };
+    // A cancelled password prompt must not re-prompt on every prefetch:
+    // only an explicit retry (placeholder click) asks again.
+    const results = active.book.passwordDeclined
+      ? await fetchPages()
+      : await withPasswordRetry(fetchPages, active.book.item.name);
+    if (active.book === reader) {
+      const got = new Set(results.filter((r) => r.url).map((r) => r.index));
+      for (const { index, url, notice } of results) {
+        const page = reader.pages[index];
+        if (!page) continue;
+        if (url) storePageUrl(page, active.variant, url);
+        if (notice === 'too_many_pixels') {
+          // Over the decoded-pixel ceiling: withheld by the
+          // backend. Explain once per book, placeholder carries
+          // the reason after that.
+          page.tooLarge = true;
+          page.failed = true;
+          if (!active.book._tooLargeNotified) {
+            active.book._tooLargeNotified = true;
+            toast(t('reader.pageTooLarge'));
+          }
+        }
+      }
+      // A page that could not be extracted must not spin forever:
+      // mark it failed (urgent or prefetch alike) so observers stop
+      // re-requesting it; the placeholder click is the retry path.
+      if (!active.cancelled) {
+        const missed = indices.filter((i) => !got.has(i));
+        if (missed.length) {
+          // Backend answered without these pages (no error):
+          // log the shape so the failure is diagnosable.
+          logEvent('page_extract_empty', new Error(
+            `missed=${missed.length} of=${indices.length} variant=${active.variant.key}`));
+        }
+        markVariantFailed(reader, missed, active.variant);
+      }
+    }
+  } catch (err) {
+    if (err instanceof PasswordCancelled) {
+      active.book.passwordDeclined = true;
+      if (active.book === reader) {
+        markVariantFailed(reader, indices, active.variant);
+        if (reader.mode === 'book' && hooks.pageFailure) hooks.pageFailure();
+      }
+    } else if (ComicCore.passwordErrorKind(err)) {
+      // Declined earlier (or prompt suppressed): fail quietly, the
+      // placeholder click is the way back to the prompt.
+      if (!active.cancelled && active.book === reader) {
+        markVariantFailed(reader, indices, active.variant);
+        if (reader.mode === 'book' && hooks.pageFailure) hooks.pageFailure();
+      }
+    } else if (!active.cancelled && active.book === reader
+        && !String(err.message || err).includes('취소됨')) {
+      markVariantFailed(reader, indices, active.variant);
+      logEvent('page_extract_failed', err);
+      if (active.urgent) toast(friendlyError(err, t('reader.pageLoadFailed')));
+      if (reader.mode === 'book' && hooks.pageFailure) hooks.pageFailure();
+    }
+  } finally {
+    if (pageActive === active) pageActive = null;
+    for (const task of batch) task.resolve();
+    if (!pageQueue.some((t) => t.urgent)) setPageLoading(false);
+    pumpPageQueue();
+  }
+}

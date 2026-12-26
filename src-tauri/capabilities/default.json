@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "default",
+  "description": "기본 권한: 코어 이벤트/창, 드래그&드롭",
+  "windows": ["main"],
+  "permissions": ["core:default", "dialog:default"]
+}

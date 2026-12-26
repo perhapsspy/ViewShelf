@@ -1,0 +1,26 @@
+# Build output
+target/
+releases/
+src-tauri/gen/
+viewshelf.exe
+
+# Fetched/generated binaries (see README "Building"):
+#   python3 scripts/fetch_vendor.py   -> vendor/7z.exe, vendor/7z.dll
+#   python3 scripts/make_icon.py      -> icons + src/icon.png
+vendor/7z.exe
+vendor/7z.dll
+src-tauri/icons/icon.ico
+src-tauri/icons/icon.png
+src/icon.png
+
+# QA (fixtures regenerate via qa/make_fixtures.py)
+qa/fixtures/
+qa/cache-qa/
+qa/cache-sectest/
+qa/tmp-test/
+qa/core-test-bin
+
+# Runtime state next to the exe
+*.db
+*.log
+*.log.1

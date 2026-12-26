@@ -1,0 +1,45 @@
+[package]
+name = "viewshelf"
+version = "2.7.7"
+description = "ViewShelf — portable viewer for image collections (archives and folders)"
+edition = "2021"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = ["protocol-asset"] }
+tauri-plugin-dialog = "2"
+tauri-plugin-single-instance = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp", "gif", "bmp"] }
+encoding_rs = "0.8"
+flate2 = "1"
+jxl-oxide = { version = "0.12", features = ["image"] }
+rusqlite = { version = "0.37", features = ["bundled"] }
+chacha20poly1305 = "0.10"
+getrandom = "0.3"
+sha2 = "0.10"
+base64 = "0.22"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Security_Cryptography", "Win32_System_Memory", "Win32_Foundation", "Win32_UI_Shell", "Win32_Storage_FileSystem", "Win32_System_WindowsProgramming"] }
+
+[profile.release]
+lto = true
+codegen-units = 1
+strip = true
+# opt-level 3 kept over "s"/"z": the hot paths are image decode /
+# downscale, inflate and SQLite, where size-optimized codegen costs
+# real latency for a modest saving on a ~18MB exe (2.5MB of which is
+# the embedded 7z.exe/7z.dll). Revisit only with an A/B size+speed
+# measurement on the Windows build.
+opt-level = 3
+# Explicit (already the release defaults) so a stray config.toml
+# cannot silently re-enable them.
+debug = false
+incremental = false
+# panic = "abort" is NOT usable: main.rs relies on catch_unwind
+# (guarded() and the folder-scan guard) to turn panics into plain
+# errors instead of killing the app.

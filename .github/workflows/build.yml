@@ -1,0 +1,68 @@
+name: Build
+
+# The repo carries no binaries: the embedded 7-Zip (vendor/7z.exe,
+# vendor/7z.dll) and the app icons are fetched/generated in CI by the
+# same scripts documented in README "Building".
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-latest
+    permissions:
+      # write is only exercised by the release step on tag pushes
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Fetch embedded 7-Zip (pinned + hash-verified)
+        run: python scripts/fetch_vendor.py
+
+      - name: Generate icons
+        run: |
+          pip install pillow
+          python scripts/make_icon.py
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+
+      - name: Frontend tests
+        run: |
+          node test/core.test.js
+          node test/frontend.test.js
+
+      - name: Build (release, locked)
+        working-directory: src-tauri
+        run: cargo build --release --locked
+
+      - name: Package portable zip
+        run: python scripts/release.py --exe src-tauri/target/release/viewshelf.exe
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: viewshelf-portable
+          path: releases/viewshelf-portable-*.zip
+          if-no-files-found: error
+
+      - name: Publish GitHub release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: releases/viewshelf-portable-*.zip
+          generate_release_notes: true
