@@ -10,7 +10,7 @@ Browse archives and folders like books on a shelf, then read page by page or as 
 
 <a href="https://www.buymeacoffee.com/perhapsspy" target="_blank"><img src="https://cdn.buymeacoffee.com/buttons/v2/default-yellow.png" alt="Buy Me A Coffee" style="height: 60px !important;width: 217px !important;" ></a>
 
-ViewShelf is free and open source. If it is useful to you, a coffee is appreciated.
+Free and open source. If you find it useful, a coffee is always appreciated.
 
 ## Highlights
 
@@ -18,7 +18,7 @@ ViewShelf is free and open source. If it is useful to you, a coffee is appreciat
 - Opens ZIP/CBZ, RAR/CBR, 7z/CB7, TAR-family archives, image folders, and EPUB/TXT/DOCX/HWPX documents — detected by file signature, so a mislabeled extension still opens. Split and nested archives work too.
 - Page turning (single page / two-page spread, either direction) and vertical scroll, with aspect-ratio auto-detection.
 - Cover-thumbnail library with search, sorting, category chips, duplicate badges, and an index rail. Large and NAS folders stream in progressively.
-- Per-item resume with a progress bar on the cover — no banner, opening a book continues where you left off.
+- Per-item resume — a progress bar on the cover, and opening a book picks up where you left off.
 - Rename (inline and pattern batch), multi-select delete, Explorer right-click menu, drag & drop.
 - Glass UI with adjustable transparency; English/Korean UI.
 - Privacy first: no network traffic, thumbnails encrypted by default, and the diagnostic log contains no filenames or paths.
@@ -58,7 +58,7 @@ Full documentation: [Manual](docs/MANUAL.md) · [FAQ](docs/FAQ.md)
 ### Reading
 
 - Floating top/bottom bars on edge hover/click or `Tab`; 📌 pins them. Starts windowed and remembers size/position; fullscreen via `F` / `F11` / `Alt+Enter`.
-- `[` / `]` move to the adjacent volume/chapter. At the last/first page, one more press moves to the next/previous volume (can be turned off).
+- `[` / `]` move to the adjacent volume/chapter. At the last/first page, pressing once more moves to the next/previous volume (can be turned off).
 - Single-page view: right is always next; the direction setting applies to two-page spreads. Clicking the outer 2/5 of the screen turns pages; the center 1/5 toggles the menu on click and moves the window when dragged. No double-click zoom — use Ctrl+wheel, `+`/`-`, or the magnifier (`G`).
 - Vertical scroll with drag + inertia; wheel scale, smoothing, and friction are adjustable (presets included).
 - Reader overflow menu: magnifier, thumbnails, Show in Explorer (`Shift+E`), View archive contents (`E`, no extraction; click a page entry to jump), Contents (`C`, text books), per-book settings.
