@@ -1,3 +1,5 @@
+<p align="center"><img src="docs/icon.png" width="96" alt="ViewShelf icon"></p>
+
 # ViewShelf
 
 [English](README.md)
@@ -5,6 +7,8 @@
 **이미지 컬렉션과 문서를 보는 Windows 포터블 뷰어 — 설치 없이 exe 파일 하나.**
 
 압축파일과 폴더를 책장의 책처럼 훑어보고, 페이지 넘김 또는 세로 스크롤로 읽는 도구입니다.
+
+![ViewShelf 목록 화면과 읽기 화면 미리보기](docs/preview.png)
 
 **[⬇ 최신 릴리즈 다운로드](https://github.com/perhapsspy/ViewShelf/releases/latest)** · [사용 설명서](docs/MANUAL.ko.md) · [Q&A](docs/FAQ.ko.md)
 

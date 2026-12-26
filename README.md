@@ -1,3 +1,5 @@
+<p align="center"><img src="docs/icon.png" width="96" alt="ViewShelf icon"></p>
+
 # ViewShelf
 
 [한국어](README.ko.md)
@@ -5,6 +7,8 @@
 **A portable Windows viewer for image collections and documents — one exe, no installation.**
 
 Browse archives and folders like books on a shelf, then read page by page or as a vertical scroll.
+
+![ViewShelf library and reader preview](docs/preview.png)
 
 **[⬇ Download the latest release](https://github.com/perhapsspy/ViewShelf/releases/latest)** · [Manual](docs/MANUAL.md) · [FAQ](docs/FAQ.md)
 

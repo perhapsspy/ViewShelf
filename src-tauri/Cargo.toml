@@ -43,3 +43,12 @@ incremental = false
 # panic = "abort" is NOT usable: main.rs relies on catch_unwind
 # (guarded() and the folder-scan guard) to turn panics into plain
 # errors instead of killing the app.
+
+# Fast CI profile for PR/branch builds: thin LTO + parallel codegen
+# cuts link/codegen time sharply. The exe is somewhat larger and a
+# touch slower than [profile.release]; tag releases keep the full
+# profile above.
+[profile.ci]
+inherits = "release"
+lto = "thin"
+codegen-units = 16
