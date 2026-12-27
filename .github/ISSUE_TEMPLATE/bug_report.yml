@@ -1,0 +1,45 @@
+name: 버그 리포트 / Bug report
+description: 동작 오류 신고 / Report something that doesn't work
+title: "[Bug] "
+labels: [bug]
+body:
+  - type: input
+    id: version
+    attributes:
+      label: ViewShelf 버전 / Version
+      description: 설정 → 정보에서 확인 / See Settings → About
+      placeholder: v2.7.7
+    validations:
+      required: true
+  - type: input
+    id: windows
+    attributes:
+      label: Windows 버전 / Windows version
+      placeholder: Windows 11 24H2
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: 재현 단계 / Steps to reproduce
+      description: 무엇을 했을 때, 무엇이 일어났는지 / What you did, and what happened
+      placeholder: |
+        1.
+        2.
+        3.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: 기대 동작 / Expected behavior
+  - type: textarea
+    id: log
+    attributes:
+      label: 진단 로그 / Diagnostic log
+      description: >
+        exe 옆 `viewshelf.log` 내용을 붙여넣어 주세요. 로그에는 파일명·경로가
+        기록되지 않으므로 그대로 첨부하셔도 됩니다.
+        Paste the contents of `viewshelf.log` next to the exe. It contains no
+        file names or paths, so it is safe to attach as-is.
+      render: text

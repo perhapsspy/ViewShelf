@@ -1,0 +1,11 @@
+blank_issues_enabled: false
+contact_links:
+  - name: 사용 설명서 / Manual
+    url: https://github.com/perhapsspy/ViewShelf/blob/main/docs/MANUAL.ko.md
+    about: 사용법 안내 (한국어) / Usage guide (Korean)
+  - name: Manual (English)
+    url: https://github.com/perhapsspy/ViewShelf/blob/main/docs/MANUAL.md
+    about: Usage guide (English)
+  - name: Q&A
+    url: https://github.com/perhapsspy/ViewShelf/blob/main/docs/FAQ.ko.md
+    about: 자주 묻는 질문 / Frequently asked questions
