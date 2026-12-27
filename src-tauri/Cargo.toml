@@ -1,6 +1,6 @@
 [package]
 name = "viewshelf"
-version = "2.8.6"
+version = "2.9.0"
 description = "ViewShelf — portable viewer for image collections (archives and folders)"
 edition = "2021"
 

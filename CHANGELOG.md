@@ -2,6 +2,20 @@
 
 ViewShelf(구 코믹 뷰어)의 버전별 변경 기록. 최신 버전이 위에 온다.
 
+## v2.9.0 (RAW 현상 LibRaw 전환)
+
+- RAW 현상: 자체 현상(비압축 TIFF/DNG만, 압축 RAW는 미리보기
+  폴백)에서 LibRaw 0.22.3으로 교체. CR2/CR3/NEF/ARW/ORF/RW2/
+  PEF/RAF/SRW/DNG 등 제조사 포맷을 카메라별 색상 매트릭스와
+  촬영 시 화이트밸런스로 정식 현상
+- 플러그인 zip에 libraw.dll과 LGPL 라이선스 문구 동봉. 정적
+  CRT 빌드라 VC 런타임 의존 없음. libraw.dll이 없으면 설정에
+  의존 DLL 없음으로 표시되고, 자체 현상과 내장 미리보기
+  폴백으로 동작
+- 빌드: scripts/fetch_libraw.py(고정 버전 소스, SHA-256 검증),
+  scripts/build_libraw.py(Windows nmake / Linux 크로스). CI가
+  릴리즈 자산에 자동 포함
+
 ## v2.8.6 (비교보기 명확화, 오버레이 겹침 해소)
 
 - 비교보기: 사진 폴더에 선택 개수와 시작 안내 표시, 리더 평가

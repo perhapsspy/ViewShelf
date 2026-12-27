@@ -158,6 +158,7 @@ qa/             Fixture generator and QA harnesses
 ViewShelf is released under the [MIT License](LICENSE).
 
 - **7-Zip** (`vendor/7z.exe`, `vendor/7z.dll`): by Igor Pavlov, version 26.06 (x64), from https://www.7-zip.org/. GNU LGPL plus the unRAR license restriction (parts BSD 2/3-Clause); full text in `vendor/License-7zip.txt`. The unRAR restriction means it may not be used to recreate the RAR compression algorithm (this app only extracts).
+- **LibRaw** (`libraw.dll` in the RAW plugin zip): version 0.22.3, from https://www.libraw.org/. Dual-licensed LGPL-2.1 / CDDL-1.0; ViewShelf ships it under the LGPL as a separate DLL loaded dynamically, with the license text inside the plugin zip. Source: `scripts/fetch_libraw.py` downloads the pinned, SHA-256-verified tarball and `scripts/build_libraw.py` builds it.
   - `7z.exe` SHA256: `dc0493429fe28136fcb177a0e77c9875cbb3b0bff5f2f8eeba4df302e98cef76`
   - `7z.dll` SHA256: `500db9eb17f3c21b729ba41dd02ecfe1823da05028c7e4ba129084cc74cc364e`
 - Tauri and Rust crates: each package's own license; the full list is embedded in the app's settings "About" section.

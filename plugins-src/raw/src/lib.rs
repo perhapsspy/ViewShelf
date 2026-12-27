@@ -1,13 +1,16 @@
-//! ViewShelf RAW develop plugin (v2.8.0, API v1).
+//! ViewShelf RAW develop plugin (v2.9.0, API v1).
 //!
-//! Scope, honestly: full sensor develop for uncompressed
-//! TIFF-family RAW (DNG and TIFF-based bodies whose raw IFD is
-//! uncompressed strips): black/white level, AsShotNeutral white
-//! balance, bilinear Bayer demosaic, gamma. Compressed RAW
-//! (CR2/CR3/NEF/ARW lossless-JPEG etc.) falls back to the largest
-//! embedded preview JPEG, which is still usually full-size.
-//! LibRaw-grade develop for every maker format is future work;
-//! the narrow ABI means that swap needs no core change.
+//! Full sensor develop through LibRaw (0.22.3, LGPL-2.1), loaded
+//! dynamically from libraw.dll beside this DLL in plugins/ —
+//! never linked, same pattern as pdfium.dll in the PDF plugin.
+//! Maker formats (CR2/CR3/NEF/ARW/ORF/RW2/PEF/RAF/SRW/DNG ...)
+//! develop with LibRaw's per-camera color matrices and the
+//! camera white balance recorded in the file.
+//!
+//! Fallbacks when libraw.dll is absent or LibRaw refuses a file:
+//! the built-in uncompressed TIFF/DNG develop below, then the
+//! largest embedded preview JPEG. Manual placement of just this
+//! DLL therefore still works, degraded.
 
 use std::ffi::c_char;
 use std::io::Cursor;
@@ -52,8 +55,13 @@ pub extern "C" fn viewshelf_plugin_render(
         return 1;
     }
     let Some(path) = path_from(ptr, len) else { return 1 };
-    let Ok(bytes) = std::fs::read(&path) else { return 2 };
-    let jpeg = develop(&bytes).or_else(|| largest_embedded_jpeg(&bytes));
+    if std::fs::metadata(&path).is_err() {
+        return 2;
+    }
+    let jpeg = libraw::develop_file(&path).or_else(|| {
+        let bytes = std::fs::read(&path).ok()?;
+        develop(&bytes).or_else(|| largest_embedded_jpeg(&bytes))
+    });
     match jpeg {
         Some(mut data) => {
             data.shrink_to_fit();
@@ -426,4 +434,217 @@ fn largest_embedded_jpeg(data: &[u8]) -> Option<Vec<u8>> {
         i += 1;
     }
     best.map(|(start, len)| data[start..start + len].to_vec())
+}
+
+/* ---------------- LibRaw (dynamic, beside this DLL) ---------------- */
+
+mod libraw {
+    use super::*;
+    use std::ffi::{c_int, c_uint, c_void, CString};
+    use std::sync::OnceLock;
+
+    type Data = c_void;
+
+    #[repr(C)]
+    struct ProcessedImage {
+        kind: c_int, // LIBRAW_IMAGE_BITMAP = 2
+        height: u16,
+        width: u16,
+        colors: u16,
+        bits: u16,
+        data_size: c_uint,
+        data: [u8; 1],
+    }
+
+    struct Api {
+        init: unsafe extern "C" fn(c_uint) -> *mut Data,
+        open_wfile: unsafe extern "C" fn(*mut Data, *const u16) -> c_int,
+        unpack: unsafe extern "C" fn(*mut Data) -> c_int,
+        dcraw_process: unsafe extern "C" fn(*mut Data) -> c_int,
+        make_mem_image:
+            unsafe extern "C" fn(*mut Data, *mut c_int) -> *mut ProcessedImage,
+        clear_mem: unsafe extern "C" fn(*mut ProcessedImage),
+        close: unsafe extern "C" fn(*mut Data),
+        get_cam_mul: unsafe extern "C" fn(*mut Data, c_int) -> f32,
+        set_user_mul: unsafe extern "C" fn(*mut Data, c_int, f32),
+        set_demosaic: unsafe extern "C" fn(*mut Data, c_int),
+        set_output_color: unsafe extern "C" fn(*mut Data, c_int),
+        set_output_bps: unsafe extern "C" fn(*mut Data, c_int),
+    }
+
+    // Function pointers only; each render owns its LibRaw instance.
+    unsafe impl Send for Api {}
+    unsafe impl Sync for Api {}
+
+    static API: OnceLock<Option<Api>> = OnceLock::new();
+
+    fn api() -> Option<&'static Api> {
+        API.get_or_init(load).as_ref()
+    }
+
+    #[cfg(windows)]
+    fn load() -> Option<Api> {
+        use std::os::windows::ffi::OsStrExt;
+        use windows_sys::Win32::System::LibraryLoader::{
+            GetModuleFileNameW, GetModuleHandleExW, GetProcAddress,
+            LoadLibraryExW, LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR,
+            LOAD_LIBRARY_SEARCH_SYSTEM32,
+        };
+        unsafe {
+            // This DLL's own directory: libraw.dll must sit beside it.
+            let mut module: windows_sys::Win32::Foundation::HMODULE =
+                std::ptr::null_mut();
+            let addr = super::viewshelf_plugin_api_version
+                as *const c_void;
+            let ok = GetModuleHandleExW(
+                0x4 | 0x2, // FROM_ADDRESS | UNCHANGED_REFCOUNT
+                addr as *const u16,
+                &mut module,
+            );
+            if ok == 0 || module.is_null() {
+                return None;
+            }
+            let mut buf = [0u16; 32768];
+            let n = GetModuleFileNameW(
+                module,
+                buf.as_mut_ptr(),
+                buf.len() as u32,
+            );
+            if n == 0 {
+                return None;
+            }
+            let full = String::from_utf16_lossy(&buf[..n as usize]);
+            let dir = std::path::Path::new(&full).parent()?.to_path_buf();
+            let dll_path = dir.join("libraw.dll");
+            let wide: Vec<u16> = dll_path
+                .as_os_str()
+                .encode_wide()
+                .chain(std::iter::once(0))
+                .collect();
+            let handle = LoadLibraryExW(
+                wide.as_ptr(),
+                std::ptr::null_mut(),
+                LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR
+                    | LOAD_LIBRARY_SEARCH_SYSTEM32,
+            );
+            if handle.is_null() {
+                return None;
+            }
+            macro_rules! sym {
+                ($name:literal) => {{
+                    let cname = CString::new($name).ok()?;
+                    let proc =
+                        GetProcAddress(handle, cname.as_ptr() as *const u8)?;
+                    std::mem::transmute(proc)
+                }};
+            }
+            Some(Api {
+                init: sym!("libraw_init"),
+                open_wfile: sym!("libraw_open_wfile"),
+                unpack: sym!("libraw_unpack"),
+                dcraw_process: sym!("libraw_dcraw_process"),
+                make_mem_image: sym!("libraw_dcraw_make_mem_image"),
+                clear_mem: sym!("libraw_dcraw_clear_mem"),
+                close: sym!("libraw_close"),
+                get_cam_mul: sym!("libraw_get_cam_mul"),
+                set_user_mul: sym!("libraw_set_user_mul"),
+                set_demosaic: sym!("libraw_set_demosaic"),
+                set_output_color: sym!("libraw_set_output_color"),
+                set_output_bps: sym!("libraw_set_output_bps"),
+            })
+        }
+    }
+
+    #[cfg(not(windows))]
+    fn load() -> Option<Api> {
+        None
+    }
+
+    struct Instance<'a> {
+        api: &'a Api,
+        data: *mut Data,
+    }
+    impl Drop for Instance<'_> {
+        fn drop(&mut self) {
+            unsafe { (self.api.close)(self.data) }
+        }
+    }
+
+    /// Develop one RAW file to JPEG through LibRaw: camera white
+    /// balance from the file, per-camera color matrix, sRGB 8-bit
+    /// output, AHD demosaic (X-Trans uses its 3-pass path).
+    pub fn develop_file(path: &str) -> Option<Vec<u8>> {
+        let api = api()?;
+        let data = unsafe { (api.init)(0) };
+        if data.is_null() {
+            return None;
+        }
+        let inst = Instance { api, data };
+        // Wide path: Korean filenames must survive.
+        let wide: Vec<u16> = path.encode_utf16().chain(std::iter::once(0)).collect();
+        if unsafe { (api.open_wfile)(data, wide.as_ptr()) } != 0 {
+            return None;
+        }
+        // Camera WB: cam_mul recorded in the file becomes user_mul
+        // (the C API has no use_camera_wb setter). Zero entries
+        // (second green on 3-color bodies) keep LibRaw defaults.
+        for i in 0..4 {
+            let mul = unsafe { (api.get_cam_mul)(data, i) };
+            if mul > 0.0 && mul.is_finite() {
+                unsafe { (api.set_user_mul)(data, i, mul) };
+            }
+        }
+        unsafe {
+            (api.set_demosaic)(data, 3);
+            (api.set_output_color)(data, 1); // sRGB
+            (api.set_output_bps)(data, 8);
+        }
+        if unsafe { (api.unpack)(data) } != 0 {
+            return None;
+        }
+        if unsafe { (api.dcraw_process)(data) } != 0 {
+            return None;
+        }
+        let mut err: c_int = 0;
+        let img = unsafe { (api.make_mem_image)(data, &mut err) };
+        if img.is_null() {
+            return None;
+        }
+        let result = (|| {
+            let (w, h, colors, bits) = unsafe {
+                ((*img).width as u32, (*img).height as u32,
+                 (*img).colors as usize, (*img).bits)
+            };
+            if w < 16 || h < 16 || bits != 8 || !(1..=4).contains(&colors) {
+                return None;
+            }
+            if (w as u64) * (h as u64) > 120_000_000 {
+                return None;
+            }
+            let need = (w as usize) * (h as usize) * colors;
+            if (unsafe { (*img).data_size } as usize) < need {
+                return None;
+            }
+            let pixels = unsafe {
+                std::slice::from_raw_parts((*img).data.as_ptr(), need)
+            };
+            let rgb: Vec<u8> = match colors {
+                3 => pixels.to_vec(),
+                1 => pixels.iter().flat_map(|&v| [v, v, v]).collect(),
+                _ => pixels
+                    .chunks_exact(colors)
+                    .flat_map(|c| [c[0], c[1], c[2]])
+                    .collect(),
+            };
+            let image = image::RgbImage::from_raw(w, h, rgb)?;
+            let mut out = Cursor::new(Vec::new());
+            image::DynamicImage::ImageRgb8(image)
+                .write_to(&mut out, image::ImageFormat::Jpeg)
+                .ok()?;
+            Some(out.into_inner())
+        })();
+        unsafe { (api.clear_mem)(img) };
+        drop(inst);
+        result
+    }
 }

@@ -66,6 +66,17 @@ pub fn plugin_zip_name(kind: &str) -> String {
     format!("viewshelf-plugin-{kind}.zip")
 }
 
+/// Sibling DLL a plugin loads from its own folder (v2.9.0):
+/// RAW develop is LibRaw, PDF render is pdfium. Both ship inside
+/// the plugin zip and must be extracted/placed with the plugin.
+pub fn plugin_dependency_name(kind: &str) -> Option<&'static str> {
+    match kind {
+        "raw" => Some("libraw.dll"),
+        "pdf" => Some("pdfium.dll"),
+        _ => None,
+    }
+}
+
 /// Manual placement (v2.8.5): users copy the test-set/release
 /// `plugins` folder next to the exe as-is, which may contain the
 /// plugin ZIPs rather than loose DLLs, or keep the cargo output
@@ -164,7 +175,8 @@ fn install_plugin_from_local_zip(kind: &str) -> Option<PathBuf> {
             .filter(|name| {
                 let base = entry_norm(name);
                 let base = base.rsplit('/').next().unwrap_or(&base);
-                base == dll_name || base == "pdfium.dll"
+                base == dll_name
+                    || Some(base) == plugin_dependency_name(kind)
                     || base.ends_with(".sha256")
             })
             .collect();
@@ -232,7 +244,7 @@ pub struct PluginStatus {
     pub sha256: Option<String>,
     pub api_version: Option<u32>,
     /// Machine-readable reason detail, e.g. "missing_dependency"
-    /// when the PDF plugin's pdfium.dll sibling is absent.
+    /// when the plugin's sibling DLL (libraw/pdfium) is absent.
     pub detail: Option<String>,
 }
 
@@ -454,11 +466,14 @@ pub fn plugin_status(kind: &str) -> PluginStatus {
             };
         }
     }
-    let pdfium_ok = dll.parent()
-        .map(|d| d.join("pdfium.dll").is_file()).unwrap_or(false)
-        || plugin_search_dirs().iter()
-            .any(|d| d.join("pdfium.dll").is_file());
-    if kind == "pdf" && !pdfium_ok {
+    let dep_ok = match plugin_dependency_name(kind) {
+        Some(dep) => dll.parent()
+            .map(|d| d.join(dep).is_file()).unwrap_or(false)
+            || plugin_search_dirs().iter()
+                .any(|d| d.join(dep).is_file()),
+        None => true,
+    };
+    if !dep_ok {
         return PluginStatus {
             kind: kind.to_string(),
             state: "load_failed".to_string(),
@@ -764,7 +779,9 @@ fn download_plugin_inner(
         .filter(|name| {
             let base = entry_norm(name);
             let base = base.rsplit('/').next().unwrap_or(&base);
-            base == dll_name || base == "pdfium.dll" || base.ends_with(".sha256")
+            base == dll_name
+                || Some(base) == plugin_dependency_name(kind)
+                || base.ends_with(".sha256")
         })
         .collect();
     if !wanted.iter().any(|n| entry_norm(n).ends_with(&dll_name)) {
@@ -790,8 +807,8 @@ fn download_plugin_inner(
     on_progress("install");
     let dir = plugins_dir();
     fs::create_dir_all(&dir).map_err(|_| "plugin_install_failed".to_string())?;
-    // Place every verified file (plugin dll + pdfium.dll when the
-    // PDF plugin carries it + hash sidecars) atomically-ish: copy
+    // Place every verified file (plugin dll + its sibling
+    // dependency dll + hash sidecars) atomically-ish: copy
     // to a temp name in the target dir, then rename over.
     let mut placed: Vec<PathBuf> = Vec::new();
     for name in &wanted {

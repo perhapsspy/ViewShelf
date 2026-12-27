@@ -27,3 +27,5 @@ qa/core-test-bin
 # Plugins (v2.8.0): build outputs + fetched pdfium binary
 plugins-src/*/target/
 vendor/pdfium/
+vendor/libraw/
+vendor/libraw-src/

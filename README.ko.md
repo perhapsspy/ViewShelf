@@ -138,6 +138,8 @@ NAS처럼 휴지통을 쓸 수 없는 위치에서는 첫 확인부터 영구 �
 
 ```bash
 python3 scripts/fetch_vendor.py   # vendor/7z.exe + vendor/7z.dll (7-Zip 26.06 고정, SHA-256 검증)
+python3 scripts/fetch_libraw.py   # LibRaw 0.22.3 소스 (SHA-256 검증)
+python3 scripts/build_libraw.py   # vendor/libraw/libraw.dll (정적 CRT)
 pip install pillow
 python3 scripts/make_icon.py      # src-tauri/icons/* + src/icon.png
 ```
@@ -173,6 +175,7 @@ ViewShelf 본체는 [MIT 라이선스](LICENSE)로 배포됩니다.
 - **7-Zip** (`vendor/7z.exe`, `vendor/7z.dll`): Igor Pavlov 제작, 버전 26.06 (x64), https://www.7-zip.org/ 에서 입수 — GNU LGPL + unRAR 라이선스 제한(일부 BSD 2/3-Clause) 하에 배포, 전문은 `vendor/License-7zip.txt` 참고
   - `7z.exe` SHA256: `dc0493429fe28136fcb177a0e77c9875cbb3b0bff5f2f8eeba4df302e98cef76`
   - `7z.dll` SHA256: `500db9eb17f3c21b729ba41dd02ecfe1823da05028c7e4ba129084cc74cc364e`
+- **LibRaw** (RAW 플러그인 zip 안의 `libraw.dll`): 버전 0.22.3, https://www.libraw.org/ 에서 입수 — LGPL-2.1 / CDDL-1.0 이중 라이선스 중 LGPL로 배포, 별도 DLL 동적 로드, 라이선스 전문은 플러그인 zip에 포함. 소스는 `scripts/fetch_libraw.py`(고정 버전, SHA-256 검증)와 `scripts/build_libraw.py`로 재현 가능
 - Tauri 및 Rust 크레이트: 각 패키지의 라이선스 — 전체 목록은 앱 설정 "정보" 섹션에 임베드
 
 unRAR 제한상 RAR 압축 알고리즘 재현에는 사용할 수 없습니다 (이 앱은 해제만 합니다).

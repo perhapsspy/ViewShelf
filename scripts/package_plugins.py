@@ -2,11 +2,13 @@
 """Package RAW/PDF plugin zips + viewshelf-plugins.json manifest.
 
 Expects built DLLs (cargo build --release in plugins-src/{raw,pdf},
-or cross-built paths passed with --raw-dll/--pdf-dll) and
+or cross-built paths passed with --raw-dll/--pdf-dll),
+vendor/libraw/libraw.dll (scripts/build_libraw.py) and
 vendor/pdfium/pdfium.dll (scripts/fetch_pdfium.py).
 
 Outputs into releases/:
-  viewshelf-plugin-raw.zip   (viewshelf-raw.dll + .sha256 + README)
+  viewshelf-plugin-raw.zip   (viewshelf-raw.dll + libraw.dll +
+                              LibRaw LGPL/COPYRIGHT + .sha256)
   viewshelf-plugin-pdf.zip   (viewshelf-pdf.dll + pdfium.dll + ...)
   viewshelf-plugins.json     (version/zipSha256/dllSha256/apiVersion)
 
@@ -72,27 +74,31 @@ def main():
         ROOT, "plugins-src/pdf/target/release/viewshelf_pdf.dll"))
     ap.add_argument("--pdfium", default=os.path.join(
         ROOT, "vendor/pdfium/pdfium.dll"))
+    ap.add_argument("--libraw", default=os.path.join(
+        ROOT, "vendor/libraw/libraw.dll"))
     ap.add_argument("--out", default=os.path.join(ROOT, "releases"))
     args = ap.parse_args()
-    for path in (args.raw_dll, args.pdf_dll, args.pdfium):
+    for path in (args.raw_dll, args.pdf_dll, args.pdfium, args.libraw):
         if not os.path.isfile(path):
             print(f"missing: {path}", file=sys.stderr)
             return 1
     os.makedirs(args.out, exist_ok=True)
     version = read_version()
-    manifest = {
-        "raw": package("raw", args.raw_dll, [], args.out, version),
-        "pdf": package("pdf", args.pdf_dll,
-                       [("pdfium.dll", args.pdfium)], args.out, version),
-    }
+    raw_extras = [("libraw.dll", args.libraw)]
+    for name in ("LICENSE-LibRaw.txt", "COPYRIGHT-LibRaw.txt"):
+        path = os.path.join(ROOT, "vendor/libraw", name)
+        if os.path.isfile(path):
+            raw_extras.append((name, path))
+    pdf_extras = [("pdfium.dll", args.pdfium)]
     license_path = os.path.join(ROOT, "vendor/pdfium/LICENSE-pdfium.txt")
     if os.path.isfile(license_path):
-        # Re-package pdf zip with the license included.
-        manifest["pdf"] = package(
-            "pdf", args.pdf_dll,
-            [("pdfium.dll", args.pdfium),
-             ("LICENSE-pdfium.txt", license_path)],
-            args.out, version)
+        pdf_extras.append(("LICENSE-pdfium.txt", license_path))
+    manifest = {
+        "raw": package("raw", args.raw_dll, raw_extras,
+                       args.out, version),
+        "pdf": package("pdf", args.pdf_dll, pdf_extras,
+                       args.out, version),
+    }
     manifest_path = os.path.join(args.out, "viewshelf-plugins.json")
     with open(manifest_path, "w", encoding="utf-8") as f:
         json.dump({"plugins": manifest}, f, indent=2)

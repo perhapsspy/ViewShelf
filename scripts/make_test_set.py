@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""Build the v2.8.5 user test set zip.
+"""Build the v2.9.0 user test set zip.
 
 Contents: synthetic RAW photos (embedded previews, Korean
 filenames, RAW+JPG pair, similar shots for compare), EXIF JPEGs,
 a PDF sample, the RAW/PDF plugin zips + manifest, and a Korean
-checklist. Output: ~/workspace/your_files/viewshelf-v2.8.5-testset.zip
+checklist. Output: ~/workspace/your_files/viewshelf-v2.9.0-testset.zip
 (override with --out).
 """
 import argparse, os, sys, zipfile
@@ -13,7 +13,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "qa"))
 from raw_fixture import synthetic_raw, exif_jpeg, minimal_pdf  # noqa: E402
 
-CHECKLIST = """ViewShelf v2.8.5 테스트 체크리스트
+CHECKLIST = """ViewShelf v2.9.0 테스트 체크리스트
 ==================================
 
 준비 (zip을 앱으로 열지 말 것)
@@ -28,50 +28,32 @@ CHECKLIST = """ViewShelf v2.8.5 테스트 체크리스트
 - [ ] sample.pdf가 열리고 2페이지 렌더링되는지
 - [ ] 설정(고급 > 플러그인)에 두 플러그인 "설치됨" 표시
 
-2. 사진 평가
+2. LibRaw 현상 (v2.9.0)
+- [ ] 실제 카메라 RAW(CR2/CR3/NEF/ARW 등)가 있으면 열어보기:
+      미리보기가 아닌 현상 결과인지, 색이 자연스러운지
+- [ ] 한글 파일명 RAW도 현상되는지
+- [ ] plugins 폴더에서 libraw.dll만 지우면 설정에 의존 DLL
+      없음 표시, 사진은 미리보기로 열리는지
+- [ ] RAW 플러그인 zip 안에 LICENSE-LibRaw.txt가 있는지
+
+3. 사진 평가
 - [ ] 사진 클릭 시 하단 별점 바 (별 5개 + ⚑ 픽 + ✕ 리젝트 + ◐ 현상)
 - [ ] 별 클릭 평가, 평가 후 다음 장 이동
-- [ ] 평가 바 주변을 잘못 눌러도 페이지가 넘어가지 않는지
 - [ ] 목록 표지에 별점/픽/리젝트 배지, 사진 옆 .xmp 생성
+- [ ] 비교보기: 2~4장 선택 후 비교, 평가 대상 표시와 전환
 
-3. 대비 (배경색 흰색)
-- [ ] 설정에서 배경색을 흰색으로: 다운로드/변환 버튼, 별점,
-      픽/리젝트 아이콘이 잘 보이는지
-- [ ] 어두운 배경에서도 같은지
-
-4. 변환 (원본 교체)
-- [ ] 작은 압축파일은 변환 안내가 뜨지 않는지
-- [ ] 더보기(⋯) 메뉴 "빠른 형태로 교체"로 수동 변환되는지
-- [ ] 변환 후 원본 파일이 교체되고 복사본이 남지 않는지
-- [ ] 변환 안내 바가 다른 파일/목록으로 이동하면 사라지는지
-
-5. v2.8.5 수정 확인
-- [ ] 변환 실행 전 확인 창에 원본 교체, 사라지는 이미지 외 항목
-      개수, 비밀번호 해제가 표시되고 취소가 기본 포커스인지
-- [ ] 화/중첩 압축파일/컨테이너에는 변환 메뉴가 없는지
-- [ ] JPG 사진에 RAW 배지가 붙지 않는지, JPG만 있는 폴더와 이미지
-      직접 열기에서도 별점 바가 보이는지
-- [ ] 페이지 이동/웹툰 스크롤 시 별점 바가 현재 사진으로 바뀌는지
-- [ ] 설정 패널 뒤 글자가 비치지 않는지, 흰 페이지 위 글래스 바
-      글자가 읽히는지
-- [ ] 리더에서 Tab: 메뉴 표시와 첫 버튼 포커스, Esc로 바 메뉴가
-      먼저 닫히는지
-- [ ] 설정/도움말이 열린 동안 뒤쪽 단축키가 동작하지 않는지
-- [ ] 화 삭제 후 다음 권이 바깥 목록의 다음 항목인지
-- [ ] 목록 커서 링이 하나만 보이는지, 선택 바가 좁은 창에서
-      줄바꿈되는지
-
-6. 기타
-- [ ] 열기 버튼 옆 ⌂ 홈 버튼으로 시작 화면 복귀
-- [ ] 설정의 보던 것은 개수만 표시 (목록 없음)
-- [ ] 기존 압축파일(ZIP 등)과 EPUB/TXT 회귀 확인
+4. 회귀
+- [ ] 중첩 압축 콜렉션 바로 열기, 리더 삭제, 다음권 이동
+- [ ] 폴더 보기 전환(콜렉션/목록), 영상 썸네일과 기본 플레이어 재생
+- [ ] 기존 압축파일(ZIP 등)과 EPUB/TXT 열기
+- [ ] 방향키 목록 이동과 엔터 열기, 홈 버튼
 """
 
 
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--out", default=os.path.expanduser(
-        "~/workspace/your_files/viewshelf-v2.8.5-testset.zip"))
+        "~/workspace/your_files/viewshelf-v2.9.0-testset.zip"))
     args = ap.parse_args()
     releases = os.path.join(ROOT, "releases")
     photos = [
