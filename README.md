@@ -163,6 +163,20 @@ ViewShelf is released under the [MIT License](LICENSE).
   - `7z.dll` SHA256: `500db9eb17f3c21b729ba41dd02ecfe1823da05028c7e4ba129084cc74cc364e`
 - Tauri and Rust crates: each package's own license; the full list is embedded in the app's settings "About" section.
 
+## Code signing policy
+
+Free code signing provided by SignPath.io, certificate by SignPath Foundation.
+
+Signing is being set up under this policy; until a signed release is published, current downloads remain unsigned (see [SmartScreen warning](#smartscreen-warning)). Only binaries built from this repository's own source by the project's GitHub Actions workflow are submitted for signing.
+
+Team roles (single-maintainer project):
+
+- Authors/committers: Kyoungup Jung ([@perhapsspy](https://github.com/perhapsspy))
+- Reviewers: Kyoungup Jung ([@perhapsspy](https://github.com/perhapsspy))
+- Approvers: Kyoungup Jung ([@perhapsspy](https://github.com/perhapsspy))
+
+Privacy policy: ViewShelf has no telemetry, analytics, or crash reporting, and never transmits your files, filenames, paths, or other personal information to any networked system. The network is used only for the startup update check against GitHub Releases (which can be turned off in settings) and for plugin or update downloads you explicitly click.
+
 ## SmartScreen warning
 
 The exe is unsigned, so SmartScreen may warn. Options, with different scopes:
