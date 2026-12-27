@@ -6,9 +6,8 @@ name: Build
 # keyed by the scripts that produce them.
 #
 # Speed notes:
-# - Frontend tests run as their own ubuntu job in parallel with the
-#   Windows build, so a test failure surfaces in ~1 minute instead
-#   of after the toolchain setup.
+# - PRs run only the fast ubuntu test job. The Windows build runs
+#   on main pushes, release tags, and manual dispatch only.
 # - PR/branch builds use [profile.ci] (thin LTO, 16 codegen units);
 #   only tag builds pay for the full release profile.
 # - Docs-only pushes skip CI entirely.
@@ -44,6 +43,9 @@ jobs:
           wait
 
   build:
+  # PRs get the fast test job only; the Windows build is for
+  # main pushes, release tags, and manual dispatch.
+  if: github.event_name != 'pull_request'
     runs-on: windows-latest
     timeout-minutes: 60
     permissions:
