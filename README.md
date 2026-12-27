@@ -25,7 +25,9 @@ Free and open source. If you find it useful, a coffee is always appreciated.
 - Per-item resume — a progress bar on the cover, and opening a book picks up where you left off.
 - Rename (inline and pattern batch), multi-select delete, Explorer right-click menu, drag & drop.
 - Glass UI with adjustable transparency; English/Korean UI.
-- Privacy first: no network traffic, thumbnails encrypted by default, and the diagnostic log contains no filenames or paths.
+- RAW photo previews and culling — ratings, pick/reject, compare view, EXIF, XMP sidecar storage.
+- Optional plugins — RAW develop and PDF rendering download in-app into a `plugins/` folder (hash-verified).
+- Privacy first: the network is used only for the startup update check (can be turned off in settings) and when you click a plugin or update download. Thumbnails are encrypted by default, and the diagnostic log contains no filenames or paths.
 
 ## Getting started
 
@@ -33,7 +35,7 @@ Download `viewshelf-portable.zip` from the [latest release](https://github.com/p
 
 - Right-click an archive/folder in Explorer → **ViewShelf로 열기** ("Open with ViewShelf"; the menu label stays Korean)
 - Or launch the app: **Open** button / `Ctrl+Shift+O` for a folder, `Ctrl+O` for a file, or drag & drop onto the window
-- Updates are manual: replace the exe; `viewshelf.db` next to it carries your settings over. Coming from Comic Viewer (v1.x)? Put `viewshelf.exe` in the same folder and `comic-viewer.db` is migrated automatically.
+- Updates: the app checks for a new version at startup (can be turned off in settings) and shows a notice bar when one exists. Downloading and replacing the exe happens only when you click, with hash verification; the previous exe is kept as `.exe.old` until the new version has started successfully, and restored if the restart fails. Replacing the exe manually works too; `viewshelf.db` next to it carries your settings over. Coming from Comic Viewer (v1.x)? Put `viewshelf.exe` in the same folder and `comic-viewer.db` is migrated automatically.
 
 > The exe is not code-signed, so SmartScreen may warn on first run — choose "More info → Run anyway". See [SmartScreen](#smartscreen-warning). Requires the Microsoft Edge WebView2 runtime (included with Windows 10/11).
 
@@ -46,8 +48,10 @@ Full documentation: [Manual](docs/MANUAL.md) · [FAQ](docs/FAQ.md)
 ### Supported formats
 
 - Archives: ZIP, CBZ, RAR, CBR, 7z, CB7, TAR family (tar / tar.gz / tar.xz / tar.bz2 / tar.zst / cbt), including split archives (`.part1.rar`, `.001`, …) and archives nested inside archives. Password-protected archives open via a dialog.
-- Documents: EPUB (embedded cover, table of contents), TXT (CP949/UTF-8/UTF-16 encoding detection, chapter-heading splitting), DOCX/HWPX (body text). Text renders as plain text only — book scripts and external resources never run or load. PDF is not supported.
+- Documents: EPUB (embedded cover, table of contents), TXT (CP949/UTF-8/UTF-16 encoding detection, chapter-heading splitting), DOCX/HWPX (body text). Text renders as plain text only — book scripts and external resources never run or load.
 - Images: jpg, jpeg, png, webp, gif, avif, jxl, bmp, jfif, tif, tiff (no HEIC). Hidden files and `__MACOSX` are excluded.
+- RAW photos: CR2/CR3/NEF/ARW/DNG/ORF/RW2/PEF/RAF/SRW and similar show their embedded preview; a RAW+JPG pair counts as one photo.
+- PDF: rendered by the optional pdfium plugin.
 - A wrapper folder inside an archive is peeled transparently; multiple chapter subfolders become a chapter list. An archive holding one folder (or one nested archive) plus small info files (`info.txt`, `.nfo`, …) opens straight as the book, with the info text under "Info" in the reader's More menu.
 
 ### Library
@@ -68,10 +72,20 @@ Full documentation: [Manual](docs/MANUAL.md) · [FAQ](docs/FAQ.md)
 - Reader overflow menu: magnifier, thumbnails, Show in Explorer (`Shift+E`), View archive contents (`E`, no extraction; click a page entry to jump), Contents (`C`, text books), per-book settings.
 - Per-book overrides (reading mode, encoding, cover offset, trimming, image adjustment, text appearance) win over global defaults and can be reset per group or per book.
 
+### Photo culling and plugins
+
+- Rate `0`-`5`, pick `P`, reject `X` — in the photo view and on library selections, with optional auto-advance after rating.
+- Marks are stored in XMP sidecars and the DB in parallel, so Lightroom/Bridge/Capture One see them (existing sidecar fields are preserved).
+- Filter chips (all / pick / reject / unrated / rating threshold), bulk reject delete, rating badges on covers.
+- Compare with `C` — 2-4 photos side by side, synchronized zoom/pan, rate while comparing.
+- EXIF under More → Info plus an optional one-line overlay; optional histogram.
+- RAW develop and PDF are optional plugins. Download from the notice bar or settings: the hash is verified and files land in `plugins/` next to the exe. A plugin loads when first used, not at startup, so installing applies without restart. Manual placement works too: put the release zip as-is, or its DLL, into the `plugins/` folder next to the exe (or the settings folder's `plugins/`); a zip installs on first use. DLLs placed anywhere else are not searched. Replacing a DLL that is already loaded needs an app restart, and settings say so.
+
 ### Organizing
 
 - Rename inline in the library cell, or pattern batch rename (find/replace, prefix/suffix, numbering, category format) in an editable sheet with conflict marking and one undo step. Extensions are protected by default; split archives rename together.
-- Delete with `Del` (Recycle Bin) / `Shift+Del` (permanent), in the reader or multi-selected in the library (Ctrl/Shift+click, rubber band, select mode, `Ctrl+A`). Locations without a Recycle Bin (NAS) say "permanent" in the first confirmation. Copy/move/new-folder/extract are deliberately left to Explorer.
+- Delete with `Del` (Recycle Bin) / `Shift+Del` (permanent), in the reader or multi-selected in the library (Ctrl/Shift+click, rubber band, select mode, `Ctrl+A`). Locations without a Recycle Bin (NAS) say "permanent" in the first confirmation. Deleting a chapter or nested archive deletes the whole outer file, since entries inside an archive cannot be removed individually; the next volume after deletion is the next item outside it. Copy/move/new-folder/extract are deliberately left to Explorer.
+- Convert to ZIP: a single archive can be converted to a plain ZIP from the overflow menu (also suggested for large non-ZIP archives). Conversion **replaces the original file** and keeps only the images: non-image entries such as info text or ComicInfo are dropped, and a password is removed. A confirmation dialog states this, including how many non-image entries would be lost, before anything happens. Chapters, nested archives, and multi-book containers cannot be converted, and conversion is refused for duplicate entry names or output beyond plain ZIP limits (4 GB total or per file, 65,535 entries).
 
 ### Keyboard shortcuts
 
@@ -86,6 +100,8 @@ Press `?` or `H` in the app for the full list, or hold `Alt` to see hint badges 
 | F / F11 / Alt+Enter | Fullscreen |
 | Del / Shift+Del | Delete to Recycle Bin / permanently |
 | Esc | Step back (close popup → fullscreen → reader → parent folder → start screen) |
+| 0-5 / P / X | Rate photo / pick / reject |
+| C | Compare photos (select 2-4) |
 
 ### Explorer context menu
 
@@ -97,7 +113,7 @@ Registered automatically on first launch for archive files (12 types), folders, 
 - Thumbnails: capped (200 MB / 2,000 entries / 30 days by default), LRU-evicted, encrypted by default (ChaCha20-Poly1305, key wrapped by Windows DPAPI). One-click clear in settings.
 - Page cache in `%TEMP%\viewshelf-cache\`: opening an archive only lists entries; pages extract individually when viewed, so multi-GB archives open instantly.
 - Saved archive passwords are DPAPI-wrapped and off by default. Note that 7-Zip takes passwords via the `-p` command-line argument, so during extraction other processes of the same user can see it in the process list — a limitation of the 7-Zip approach.
-- **Paths are stored in plaintext in the DB** (recent folders, resume, per-book settings), so the DB file is not meant for sharing. The diagnostic log `viewshelf.log`, by contrast, records **no filenames, paths, or titles** — only stage, error kind, and extension — and is safe to share when reporting problems. Nothing is sent over the network.
+- **Paths are stored in plaintext in the DB** (recent folders, resume, per-book settings, photo rating marks with their paths, and the paths where you dismissed the convert suggestion), so the DB file is not meant for sharing. The diagnostic log `viewshelf.log`, by contrast, records **no filenames, paths, or titles** — only stage, error kind, and extension — and is safe to share when reporting problems. The network is used only for the startup update check (can be turned off) and plugin/update downloads you click (official release assets); nothing else is sent.
 
 ### How it works
 

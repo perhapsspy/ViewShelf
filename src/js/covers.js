@@ -53,7 +53,7 @@ export function applyCoverUrl(el, url) {
   // Keep the resume progress bar and folder badge (library-cell)
   // over the cover image.
   const keep = cover.querySelectorAll
-    ? [...cover.querySelectorAll('.resume-progress, .kind-badge, .dup-badge')] : [];
+    ? [...cover.querySelectorAll('.resume-progress, .kind-badge, .dup-badge, .mark-badge, .pair-badge, .raw-badge, .video-badge')] : [];
   cover.replaceChildren(img, ...keep);
 }
 function queueCover(el, stage) {

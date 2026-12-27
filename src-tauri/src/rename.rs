@@ -34,7 +34,7 @@ pub struct RenamePair {
 }
 
 fn renamable_kind(kind: &str) -> bool {
-    matches!(kind, "archive" | "folder" | "container" | "text" | "unsupported")
+    matches!(kind, "archive" | "folder" | "container" | "text" | "unsupported" | "photo" | "pdf" | "video")
 }
 
 /// Windows filename rules, applied on every OS so behavior (and the
@@ -539,6 +539,19 @@ pub async fn rename_items(pairs: Vec<RenamePair>) -> Value {
         crate::db::rename_thumbs(&thumb_pairs);
         crate::db::rename_folder_keys_batch(&folder_renames);
         crate::db::rename_progress_batch(&progress_renames);
+        crate::db::rename_photo_marks_batch(&folder_renames);
+        // XMP sidecars follow renamed photos (best-effort; the DB
+        // mark already moved, and a leftover sidecar is harmless).
+        for (old_path, new_path) in &folder_renames {
+            let old_xmp = crate::library::xmp_sidecar_path(Path::new(old_path));
+            let new_xmp = crate::library::xmp_sidecar_path(Path::new(new_path));
+            if old_xmp != new_xmp
+                && std::fs::metadata(&old_xmp).map(|m| m.is_file()).unwrap_or(false)
+                && std::fs::metadata(&new_xmp).is_err()
+            {
+                let _ = std::fs::rename(&old_xmp, &new_xmp);
+            }
+        }
         if !succeeded.is_empty() {
             crate::log_line(&format!("rename ok count={}", succeeded.len()));
         }
@@ -597,6 +610,9 @@ mod tests {
             page_count: None,
             nested_entry: None,
             metadata: None,
+            rating: 0,
+            flag: String::new(),
+            paired_jpeg: false,
         }
     }
 

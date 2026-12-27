@@ -61,6 +61,11 @@ export const SHORTCUT_GROUPS = [
     ['shortcut.contextDesc', null, 'shortcut.contextKey'],
     ['shortcut.altHintDesc', null, 'shortcut.altHintKey'],
   ]],
+  ['shortcut.group.culling', [
+    ['shortcut.cullRateDesc', '0-5'],
+    ['shortcut.cullFlagDesc', 'P / X'],
+    ['shortcut.cullCompareDesc', 'C'],
+  ]],
   ['shortcut.group.file', [
     ['shortcut.deleteDesc', 'Del / Shift+Del'],
     ['shortcut.renameDesc', 'F2'],

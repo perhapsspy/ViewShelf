@@ -12,8 +12,9 @@
 //!   no approve-recycle-then-approve-permanent double prompt.
 //!   `count` is the number of items
 //!   handed in; `ok` means at least one item is deletable.
-//!   archive-chapter / nested-archive items (and unknown kinds /
-//!   unsafe paths) are skipped, never deleted. Folder sizes are a
+//!   archive-chapter items (and unknown kinds / unsafe paths) are
+//!   skipped, never deleted. A nested-archive item deletes its
+//!   OUTER file: item.path is the real file on disk. Folder sizes are a
 //!   recursive aggregate (symlinks not followed, capped — see
 //!   MAX_FOLDER_FILES / MAX_FOLDER_DEPTH, `folderCapped` reports a
 //!   truncated aggregate). Split archives count every volume found
@@ -47,7 +48,7 @@ use crate::core::{
     is_device_namespace_path, path_has_trailing_dot_or_space_segment, split_part_info,
     SplitKind,
 };
-use crate::library::{fs_path, Item};
+use crate::library::{fs_path, paired_jpeg, xmp_sidecar_path, Item};
 use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
 use std::fs;
@@ -63,7 +64,28 @@ const MAX_FOLDER_ENTRIES: u64 = 200_000;
 const MAX_FOLDER_DEPTH: u32 = 32;
 
 fn deletable_kind(kind: &str) -> bool {
-    matches!(kind, "archive" | "folder" | "container" | "text" | "unsupported")
+    matches!(
+        kind,
+        "archive" | "folder" | "container" | "text" | "unsupported" | "photo" | "pdf" | "video"
+        | "nested-archive" | "archive-chapter"
+    )
+}
+
+/// Extra files that travel with a photo item: paired JPEG (when
+/// the pair-delete setting is on) and the XMP sidecar (always —
+/// it describes this photo only). Representative first.
+fn photo_parts(path: &Path, pair_delete: bool) -> Vec<PathBuf> {
+    let mut parts = vec![path.to_path_buf()];
+    if pair_delete {
+        if let Some(jpeg) = paired_jpeg(path) {
+            parts.push(jpeg);
+        }
+    }
+    let xmp = xmp_sidecar_path(path);
+    if fs::metadata(fs_path(&xmp)).map(|m| m.is_file()).unwrap_or(false) {
+        parts.push(xmp);
+    }
+    parts
 }
 
 /* ---------------- path safety ---------------- */
@@ -478,7 +500,7 @@ fn aggregate_folder_capped(root: &Path, max_files: u64, max_depth: u32) -> Folde
 
 /* ---------------- plan ---------------- */
 
-pub fn plan_delete_impl(items: &[Item]) -> Value {
+pub fn plan_delete_impl(items: &[Item], pair_delete: bool) -> Value {
     let mut total_bytes: u64 = 0;
     let mut folder_count: u64 = 0;
     let mut folder_file_count: u64 = 0;
@@ -510,8 +532,12 @@ pub fn plan_delete_impl(items: &[Item]) -> Value {
         if recycle_unavailable_cached(&path, &mut drive_cache) {
             recycle_unavailable_ids.push(item.id.clone());
         }
-        if item.kind == "archive" {
-            let parts = split_index.parts(&path);
+        if matches!(item.kind.as_str(), "archive" | "nested-archive" | "archive-chapter" | "photo") {
+            let parts = if item.kind == "photo" {
+                photo_parts(&path, pair_delete)
+            } else {
+                split_index.parts(&path)
+            };
             split_extra_count += (parts.len() - 1) as u64;
             for part in &parts {
                 let size = *file_size_cache
@@ -524,7 +550,9 @@ pub fn plan_delete_impl(items: &[Item]) -> Value {
                 total_bytes = total_bytes.saturating_add(size);
             }
         } else {
-            folder_count += 1;
+            if matches!(item.kind.as_str(), "folder" | "container") {
+                folder_count += 1;
+            }
             match fs::symlink_metadata(fs_path(&path)) {
                 Ok(md) if md.is_dir() => {
                     let stats = *folder_stats_cache
@@ -815,7 +843,7 @@ fn delete_one(
         return Ok(());
     }
     let md = fs::symlink_metadata(fs_path(&path)).map_err(|e| classify_io_error(&e))?;
-    if item.kind == "archive" && md.is_dir() {
+    if matches!(item.kind.as_str(), "archive" | "nested-archive" | "archive-chapter" | "photo" | "pdf" | "text" | "video") && md.is_dir() {
         // The representative path became a real directory since the
         // scan; never recursively delete what was listed as a file.
         return Err("other");
@@ -823,7 +851,9 @@ fn delete_one(
     // Extra split volumes first, representative last: a failure
     // leaves the representative in place so the item stays visible
     // and the delete can be retried.
-    let targets: Vec<PathBuf> = if item.kind == "archive" && !parts.is_empty() {
+    let targets: Vec<PathBuf> = if matches!(item.kind.as_str(), "archive" | "nested-archive" | "archive-chapter" | "photo")
+        && !parts.is_empty()
+    {
         let mut ordered: Vec<PathBuf> = parts[1..].to_vec();
         ordered.push(parts[0].clone());
         ordered
@@ -888,14 +918,20 @@ pub(crate) const MAX_BATCH_ITEMS: usize = 100_000;
 /// Split volumes for the whole batch are resolved first, grouped
 /// by parent folder (one enumeration per folder), before any
 /// deletion changes what a later item would find.
-pub fn delete_items_impl(items: &[Item], permanent: bool) -> (Value, Vec<usize>) {
+pub fn delete_items_impl(items: &[Item], permanent: bool, pair_delete: bool) -> (Value, Vec<usize>) {
     let mut split_index = SplitIndex::new();
     let parts_by_item: Vec<Vec<PathBuf>> = items
         .iter()
         .map(|item| {
-            if item.kind == "archive" {
+            if matches!(item.kind.as_str(), "archive" | "nested-archive" | "archive-chapter" | "photo") {
                 match validate_delete_path(&item.path) {
-                    Ok(path) => split_index.parts(&path),
+                    Ok(path) => {
+                        if item.kind == "photo" {
+                            photo_parts(&path, pair_delete)
+                        } else {
+                            split_index.parts(&path)
+                        }
+                    }
                     Err(_) => Vec::new(),
                 }
             } else {
@@ -964,8 +1000,8 @@ pub fn delete_items_impl(items: &[Item], permanent: bool) -> (Value, Vec<usize>)
 /* ---------------- commands ---------------- */
 
 #[tauri::command]
-pub async fn plan_delete(items: Vec<Item>) -> Value {
-    tauri::async_runtime::spawn_blocking(move || plan_delete_impl(&items))
+pub async fn plan_delete(items: Vec<Item>, pair_delete: Option<bool>) -> Value {
+    tauri::async_runtime::spawn_blocking(move || plan_delete_impl(&items, pair_delete.unwrap_or(false)))
         .await
         .unwrap_or_else(|_| {
             json!({
@@ -978,7 +1014,7 @@ pub async fn plan_delete(items: Vec<Item>) -> Value {
 }
 
 #[tauri::command]
-pub async fn delete_items(items: Vec<Item>, permanent: bool) -> Value {
+pub async fn delete_items(items: Vec<Item>, permanent: bool, pair_delete: Option<bool>) -> Value {
     tauri::async_runtime::spawn_blocking(move || {
         // Capture cover thumbnail keys BEFORE deleting: the archive
         // stem embeds file size/mtime, so it cannot be derived
@@ -993,7 +1029,7 @@ pub async fn delete_items(items: Vec<Item>, permanent: bool) -> Value {
                 }
             })
             .collect();
-        let (value, succeeded) = delete_items_impl(&items, permanent);
+        let (value, succeeded) = delete_items_impl(&items, permanent, pair_delete.unwrap_or(false));
         // DB cleanup batched: one thumbnail delete transaction,
         // one scan each for book settings and progress — the old
         // per-item form rescanned both tables for every book.
@@ -1011,6 +1047,7 @@ pub async fn delete_items(items: Vec<Item>, permanent: bool) -> Value {
             .collect();
         crate::db::delete_book_settings_for_paths(&deleted_paths);
         crate::db::delete_progress_for_paths(&deleted_paths);
+        crate::db::delete_photo_marks_for_paths(&deleted_paths);
         // Counts and kinds only — never filenames or paths.
         if !succeeded.is_empty() {
             crate::log_line(&format!("delete ok count={}", succeeded.len()));
@@ -1124,6 +1161,9 @@ mod tests {
             page_count: None,
             nested_entry: None,
             metadata: None,
+            rating: 0,
+            flag: String::new(),
+            paired_jpeg: false,
         }
     }
 
@@ -1141,14 +1181,14 @@ mod tests {
         write(&p2, 50);
         write(&other, 999);
         let items = vec![item("archive", &p1)];
-        let plan = plan_delete_impl(&items);
+        let plan = plan_delete_impl(&items, false);
         assert_eq!(plan["ok"], json!(true));
         assert_eq!(plan["count"], json!(1));
         assert_eq!(plan["deletableCount"], json!(1));
         assert_eq!(plan["skippedCount"], json!(0));
         assert_eq!(plan["splitExtraCount"], json!(1));
         assert_eq!(plan["totalBytes"], json!(150));
-        let (value, succeeded) = delete_items_impl(&items, true);
+        let (value, succeeded) = delete_items_impl(&items, true, false);
         assert_eq!(succeeded, vec![0]);
         assert_eq!(value["results"][0]["ok"], json!(true));
         assert_eq!(value["results"][0]["errorKind"], Value::Null);
@@ -1167,10 +1207,10 @@ mod tests {
         write(&p2, 20);
         write(&p3, 30);
         let items = vec![item("archive", &p1)];
-        let plan = plan_delete_impl(&items);
+        let plan = plan_delete_impl(&items, false);
         assert_eq!(plan["splitExtraCount"], json!(2));
         assert_eq!(plan["totalBytes"], json!(60));
-        let (_, succeeded) = delete_items_impl(&items, true);
+        let (_, succeeded) = delete_items_impl(&items, true, false);
         assert_eq!(succeeded, vec![0]);
         assert!(!p1.exists() && !p2.exists() && !p3.exists());
         // Plain numeric split without archive extension.
@@ -1179,8 +1219,8 @@ mod tests {
         write(&q1, 5);
         write(&q2, 6);
         let items = vec![item("archive", &q1)];
-        assert_eq!(plan_delete_impl(&items)["splitExtraCount"], json!(1));
-        let (_, succeeded) = delete_items_impl(&items, true);
+        assert_eq!(plan_delete_impl(&items, false)["splitExtraCount"], json!(1));
+        let (_, succeeded) = delete_items_impl(&items, true, false);
         assert_eq!(succeeded, vec![0]);
         assert!(!q1.exists() && !q2.exists());
         let _ = fs::remove_dir_all(&dir);
@@ -1197,14 +1237,14 @@ mod tests {
         write(&r01, 10);
         // Representative is the .rar first volume.
         let items = vec![item("archive", &first)];
-        let plan = plan_delete_impl(&items);
+        let plan = plan_delete_impl(&items, false);
         assert_eq!(plan["splitExtraCount"], json!(2));
         assert_eq!(plan["totalBytes"], json!(30));
         // Representative is a .r00 volume: .rar + .r01 are extras.
         let items = vec![item("archive", &r00)];
-        let plan = plan_delete_impl(&items);
+        let plan = plan_delete_impl(&items, false);
         assert_eq!(plan["splitExtraCount"], json!(2));
-        let (_, succeeded) = delete_items_impl(&items, true);
+        let (_, succeeded) = delete_items_impl(&items, true, false);
         assert_eq!(succeeded, vec![0]);
         assert!(!first.exists() && !r00.exists() && !r01.exists());
         let _ = fs::remove_dir_all(&dir);
@@ -1219,13 +1259,13 @@ mod tests {
         write(&book.join("하위").join("002.jpg"), 200);
         write(&book.join("하위").join("003.jpg"), 300);
         let items = vec![item("folder", &book)];
-        let plan = plan_delete_impl(&items);
+        let plan = plan_delete_impl(&items, false);
         assert_eq!(plan["folderCount"], json!(1));
         assert_eq!(plan["folderFileCount"], json!(3));
         assert_eq!(plan["folderBytes"], json!(600));
         assert_eq!(plan["totalBytes"], json!(600));
         assert_eq!(plan["folderCapped"], json!(false));
-        let (_, succeeded) = delete_items_impl(&items, true);
+        let (_, succeeded) = delete_items_impl(&items, true, false);
         assert_eq!(succeeded, vec![0]);
         assert!(!book.exists());
         let _ = fs::remove_dir_all(&dir);
@@ -1246,7 +1286,7 @@ mod tests {
         // Link counted at link size, target bytes not included.
         assert!(stats.bytes < 500, "bytes={}", stats.bytes);
         let items = vec![item("container", &book)];
-        let (_, succeeded) = delete_items_impl(&items, true);
+        let (_, succeeded) = delete_items_impl(&items, true, false);
         assert_eq!(succeeded, vec![0]);
         assert!(!book.exists());
         assert!(outside.exists(), "symlink target untouched");
@@ -1254,7 +1294,7 @@ mod tests {
         let link = dir.join("링크책.zip");
         std::os::unix::fs::symlink(&outside, &link).unwrap();
         let items = vec![item("archive", &link)];
-        let (_, succeeded) = delete_items_impl(&items, true);
+        let (_, succeeded) = delete_items_impl(&items, true, false);
         assert_eq!(succeeded, vec![0]);
         assert!(fs::symlink_metadata(&link).is_err());
         assert!(outside.exists());
@@ -1355,7 +1395,7 @@ mod tests {
         perms.set_readonly(true);
         fs::set_permissions(&file, perms).unwrap();
         let items = vec![item("archive", &file)];
-        let (value, succeeded) = delete_items_impl(&items, true);
+        let (value, succeeded) = delete_items_impl(&items, true, false);
         assert_eq!(succeeded, vec![0], "{value}");
         assert!(!file.exists());
         let _ = fs::remove_dir_all(&dir);
@@ -1365,7 +1405,7 @@ mod tests {
     fn missing_file_is_not_found() {
         let dir = temp_dir("missing");
         let items = vec![item("archive", &dir.join("없는책.zip"))];
-        let (value, succeeded) = delete_items_impl(&items, true);
+        let (value, succeeded) = delete_items_impl(&items, true, false);
         assert!(succeeded.is_empty());
         assert_eq!(value["results"][0]["ok"], json!(false));
         assert_eq!(value["results"][0]["errorKind"], json!("not_found"));
@@ -1373,24 +1413,28 @@ mod tests {
     }
 
     #[test]
-    fn chapter_and_nested_items_are_skipped() {
+    fn chapter_and_nested_delete_outer_file() {
         let dir = temp_dir("skipped");
-        let file = dir.join("책.zip");
+        let file = dir.join("이미지콜렉션.zip");
         write(&file, 10);
         let items = vec![
             item("archive-chapter", &file),
             item("nested-archive", &file),
             item("archive", &file),
         ];
-        let plan = plan_delete_impl(&items);
+        let plan = plan_delete_impl(&items, false);
         assert_eq!(plan["count"], json!(3));
-        assert_eq!(plan["deletableCount"], json!(1));
-        assert_eq!(plan["skippedCount"], json!(2));
-        let (value, succeeded) = delete_items_impl(&items[..2], true);
-        assert!(succeeded.is_empty());
-        assert_eq!(value["results"][0]["errorKind"], json!("unsupported_kind"));
-        assert_eq!(value["results"][1]["errorKind"], json!("unsupported_kind"));
-        assert!(file.exists(), "skipped items never delete the file");
+        assert_eq!(plan["deletableCount"], json!(3));
+        assert_eq!(plan["skippedCount"], json!(0));
+        // Chapter item (reader delete while viewing a chapter):
+        // deletes the outer file itself, like nested-archive.
+        let (value, succeeded) = delete_items_impl(&items[..1], true, false);
+        assert_eq!(succeeded, vec![0], "{value}");
+        assert!(!file.exists(), "chapter delete removes the outer file");
+        write(&file, 10);
+        let (value, succeeded) = delete_items_impl(&items[1..2], true, false);
+        assert_eq!(succeeded, vec![0], "{value}");
+        assert!(!file.exists(), "nested delete removes the outer file");
         let _ = fs::remove_dir_all(&dir);
     }
 
@@ -1464,7 +1508,7 @@ mod tests {
         nas.id = "nas-item".to_string();
         nas.path = "\\\\nas\\books\\한글책.zip".to_string();
         let items = vec![item("archive", &local), nas];
-        let plan = plan_delete_impl(&items);
+        let plan = plan_delete_impl(&items, false);
         assert_eq!(plan["deletableCount"], json!(2));
         // The NAS item is always predicted unavailable; the local
         // temp file is too off Windows (no bin there).
@@ -1500,7 +1544,7 @@ mod tests {
             item("archive", &solo),
             item("archive", &solo2),
         ];
-        let (value, succeeded) = delete_items_impl(&items, true);
+        let (value, succeeded) = delete_items_impl(&items, true, false);
         assert_eq!(succeeded, vec![0, 1, 2, 3, 4], "{value}");
         assert!(!folder.exists() && !solo.exists() && !solo2.exists());
         let _ = fs::remove_dir_all(&dir);
@@ -1519,10 +1563,10 @@ mod tests {
         }
         // Unrelated files the index must not pick up.
         write(&dir.join("다른책.zip"), 999);
-        let plan = plan_delete_impl(&items);
+        let plan = plan_delete_impl(&items, false);
         assert_eq!(plan["splitExtraCount"], json!(20));
         assert_eq!(plan["totalBytes"], json!(20 * 30));
-        let (_, succeeded) = delete_items_impl(&items, true);
+        let (_, succeeded) = delete_items_impl(&items, true, false);
         assert_eq!(succeeded.len(), 20);
         assert!(dir.join("다른책.zip").exists());
         let _ = fs::remove_dir_all(&dir);
@@ -1535,7 +1579,7 @@ mod tests {
         fs::create_dir_all(&path).unwrap();
         write(&path.join("keep.jpg"), 10);
         let items = vec![item("archive", &path)];
-        let (value, succeeded) = delete_items_impl(&items, true);
+        let (value, succeeded) = delete_items_impl(&items, true, false);
         assert!(succeeded.is_empty(), "{value}");
         assert!(path.join("keep.jpg").exists(), "tree untouched");
         let _ = fs::remove_dir_all(&dir);

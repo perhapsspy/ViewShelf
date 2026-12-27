@@ -4,7 +4,7 @@ import { bookKey, currentOverrides, effectiveValue, loadBookOverrides, syncBookS
 import { cancelAllCovers } from './covers.js';
 import { currentLocale, formatNumber, t } from './i18n.js';
 import { applyFolderView, captureLibraryState, libraryBasis, libraryOrder, noteKnownPageCount, openArchiveLibrary, openLibrary, renderLibrary, saveResumeNow, scheduleResumeSave } from './library.js';
-import { showUi } from './menu.js';
+import { showUi } from './menu.js'; import { syncFolderModeBtns } from './folder-mode.js';
 import { closeArchiveContents, isArchiveContentsOpen, openArchiveContents, registerArchiveContentsContext, resetArchiveContents } from './archive-contents.js';
 export { closeArchiveContents, isArchiveContentsOpen, openArchiveContents } from './archive-contents.js';
 import { ORIGINAL_VARIANT, cancelPageWork, desiredVariant, dropPageUrl, ensurePages, initPageVariants, pageBestUrl, pageSatisfies } from './pages.js';
@@ -18,9 +18,11 @@ import { $, bumpOpenGen, bumpScanGen, els, library, openGen, reader, setPan, set
 import { applyTrim } from './trim.js';
 import { detectMode, friendlyError, hideLoading, logEvent, parseTagsEnabled, showLoading, toast, visiblePages } from './util.js';
 import { renderWebtoon, scrollWebtoonTo } from './webtoon.js';
+import { currentExif, loadMarksForPaths, maybeShowConvertNotice, showPluginNotice, syncReaderPhotoUi } from './culling.js';
 // </imports>
 /* ---------- reader ---------- */
 export async function resolveAndShow(target) {
+  clearPendingPdf(); // opening something else drops the PDF wait
   if (view === 'library') captureLibraryState();
   cancelPageWork();
   cancelAllCovers();
@@ -42,7 +44,9 @@ export async function resolveAndShow(target) {
     if (result.type === 'archive-library') {
       hideLoading();
       openArchiveLibrary(result.item, result.chapters, result.parentPath,
-        { restore: false, unsupportedReason: result.unsupportedReason });
+        { restore: false, unsupportedReason: result.unsupportedReason,
+          outerCtx: result.siblings ? { siblings: result.siblings,
+            index: result.index || 0, parentPath: result.parentPath } : null });
       return;
     }
     if (result.parentPath) await applyFolderView(`path:${result.parentPath}`);
@@ -54,16 +58,35 @@ export async function resolveAndShow(target) {
       if (!library.path) renderLibrary({ resetScroll: true });
       return;
     }
-    if (!String(err.message || err).includes('취소됨')) { // backend cancel token
+    const pdfMissing = String(err.message || err)
+      .includes('PLUGIN_PDF_MISSING');
+    if (!pdfMissing && !String(err.message || err).includes('취소됨')) {
       logEvent('open_failed', err);
       toast(friendlyError(err, t('reader.openFailed')));
     }
     if (!library.path) renderLibrary({ resetScroll: true });
+    if (pdfMissing) {
+      // Remember the target so installing the plugin from the
+      // notice retries THIS file (v2.8.5: resolveAndShow used to
+      // show the notice with nothing pending behind it).
+      pendingPdfItem = { target };
+      showPluginNotice('pdf', { force: true });
+    }
   } finally {
     if (gen === openGen) hideLoading();
   }
 }
-export async function openReaderBook(item, siblings, index, parentPath, startPage) {
+let pendingPdfItem = null;
+export function clearPendingPdf() { pendingPdfItem = null; }
+export function retryPendingPdf() {
+  if (!pendingPdfItem) return;
+  const p = pendingPdfItem;
+  pendingPdfItem = null;
+  if (p.target) resolveAndShow(p.target);
+  else openReaderBook(p.item, p.siblings, p.index, p.parentPath, p.startPage);
+}
+export async function openReaderBook(item, siblings, index, parentPath, startPage, outerCtx = null) {
+  clearPendingPdf(); // a different open supersedes the PDF wait
   cancelPageWork(); // previous book's page extraction is obsolete
   cancelAllCovers(); // book opening outranks every thumbnail
   bumpScanGen();
@@ -89,17 +112,21 @@ export async function openReaderBook(item, siblings, index, parentPath, startPag
     if (!book.metadata && item.metadata) book.metadata = item.metadata;
     if (book.chapters) {
       openArchiveLibrary(book.item, book.chapters, parentPath,
-        { unsupportedReason: book.unsupportedReason });
+        { unsupportedReason: book.unsupportedReason,
+          outerCtx: outerCtx || { siblings, index, parentPath } });
       return;
     }
-    await setReader({ ...book, siblings, index, parentPath }, startPage);
+    await setReader({ ...book, siblings, index, parentPath, outerCtx }, startPage);
   } catch (err) {
     if (gen !== openGen) return;
     if (err instanceof PasswordCancelled) {
       if (reader) renderReader(); // restart preload cancelled on entry
       return;
     }
-    if (!String(err.message || err).includes('취소됨')) { // backend cancel token
+    if (String(err.message || err).includes('PLUGIN_PDF_MISSING')) {
+      pendingPdfItem = { item, siblings, index, parentPath, startPage };
+      showPluginNotice('pdf', { force: true });
+    } else if (!String(err.message || err).includes('취소됨')) { // backend cancel token
       logEvent('open_failed', err);
       toast(friendlyError(err, t('reader.openFailed')));
     }
@@ -124,12 +151,19 @@ export async function setReader(data, startPage) {
     siblings: ordered.siblings.length ? ordered.siblings : [data.item],
     index: ordered.index,
     parentPath: data.parentPath || library.path,
-    page: startPage === 'last' ? data.pages.length - 1 : Math.min(startPage || 0, data.pages.length - 1),
+    outerCtx: data.outerCtx || null,
+    page: data.photoBook
+      ? Math.min(data.startPage || 0, data.pages.length - 1)
+      : startPage === 'last' ? data.pages.length - 1
+        : Math.min(startPage || 0, data.pages.length - 1),
     streaming: !!data.streaming,
     metadata: data.metadata || (data.item && data.item.metadata) || null,
     infoTexts: Array.isArray(data.infoTexts) ? data.infoTexts : [],
     passwordDeclined: false,
     textBook: !!data.textBook,
+    photoBook: !!data.photoBook,
+    pdfBook: !!data.pdfBook,
+    rawPluginInstalled: !!data.rawPluginInstalled,
     scrollRatio: 0,
     mode: data.textBook ? 'text' : 'book',
     sampleRatio: null, // median page height/width, for estimates
@@ -141,6 +175,8 @@ export async function setReader(data, startPage) {
     if (slot && (slot.page || 0) === reader.page) {
       reader.scrollRatio = slot.scrollRatio || 0;
     }
+  } else if (reader.photoBook || reader.pdfBook) {
+    reader.mode = 'book'; // photos/PDF pages: page-turn only
   } else if (currentOverrides.mode === 'book' || currentOverrides.mode === 'webtoon') {
     reader.mode = currentOverrides.mode;
   } else if (settings.modePref === 'book' || settings.modePref === 'webtoon') {
@@ -165,7 +201,13 @@ export async function setReader(data, startPage) {
   els.thumbDrawer.replaceChildren();
   renderReader();
   showUi();
-  if (!reader.textBook
+  if (reader.photoBook) {
+    loadMarksForPaths(reader.pages.map((pg) => pg.source).filter(Boolean))
+      .then(() => syncReaderPhotoUi());
+  }
+  syncReaderPhotoUi();
+  maybeShowConvertNotice(data);
+  if (!reader.textBook && !reader.photoBook && !reader.pdfBook
       && !(currentOverrides.mode === 'book' || currentOverrides.mode === 'webtoon')
       && !(settings.modePref === 'book' || settings.modePref === 'webtoon')) {
     const book = reader;
@@ -240,10 +282,21 @@ export function closeInfo() {
   const el = $('infoOverlay');
   if (el) el.classList.add('hidden');
 }
-export function openInfo() {
-  if (!reader || !reader.infoTexts || !reader.infoTexts.length) return;
+export async function openInfo() {
+  if (!reader || !((reader.infoTexts && reader.infoTexts.length)
+      || reader.photoBook)) return;
   const body = $('infoBody');
   body.replaceChildren();
+  if (reader.photoBook) {
+    const exif = await currentExif();
+    const name = document.createElement('div');
+    name.className = 'info-text-name';
+    name.textContent = t('cull.exif');
+    const text = document.createElement('pre');
+    text.className = 'info-text-body';
+    text.textContent = exif && exif.summary ? exif.summary : t('cull.exifNone');
+    body.append(name, text);
+  }
   for (const info of reader.infoTexts) {
     const name = document.createElement('div');
     name.className = 'info-text-name';
@@ -293,7 +346,7 @@ export function renderReader() {
   for (const el of document.querySelectorAll('[data-text-setting]')) {
     el.classList.toggle('hidden', !isText);
   }
-  els.modeBtn.classList.toggle('hidden', isText);
+  els.modeBtn.classList.toggle('hidden', isText || reader.photoBook || reader.pdfBook);
   els.clickLeft.style.width = '50%';
   els.clickRight.style.width = '50%';
   const setBtn = (btn, icon, label, active, toggle = true) => {
@@ -317,16 +370,19 @@ export function renderReader() {
   }[settings.fit] || ['▣', 'fit.screen'];
   setBtn(els.fitBtn, fitMeta[0], t('reader.fitCycle', { fit: t(fitMeta[1]) }),
     settings.fit === 'original', false);
-  for (const btn of [els.spreadBtn, els.fitBtn]) {
-    btn.classList.toggle('hidden', isWebtoon || isText);
-  }
-  els.directionBtn.classList.toggle('hidden', isWebtoon || isText || !settings.spread);
+  els.spreadBtn.classList.toggle('hidden',
+    isWebtoon || isText || reader.photoBook || reader.pdfBook);
+  els.fitBtn.classList.toggle('hidden', isWebtoon || isText);
+  els.directionBtn.classList.toggle('hidden',
+    isWebtoon || isText || !settings.spread || reader.photoBook || reader.pdfBook);
   els.prevVolumeBtn.disabled = reader.index <= 0;
   els.nextVolumeBtn.disabled = reader.index >= reader.siblings.length - 1;
   if (isText) renderText();
   else if (isWebtoon) renderWebtoon();
   else renderBook();
   syncPageUi();
+  syncReaderPhotoUi();
+  syncFolderModeBtns();
 }
 export let centeredKey = '';
 export function centerOriginalStage(key) {
@@ -554,6 +610,7 @@ export function goToPage(page, opts = {}) {
   else if (reader.mode === 'webtoon') scrollWebtoonTo(reader.page, !opts.instant);
   else renderBook();
   syncPageUi();
+  syncReaderPhotoUi();
 }
 
 export function nextPage() {
@@ -588,8 +645,12 @@ export function prevPage() {
 }
 export function endOfVolume(delta) {
   if (!reader) return undefined;
-  const hasTarget = reader.index + delta >= 0
-    && reader.index + delta < reader.siblings.length;
+  const outer = reader.outerCtx;
+  const hasTarget = (reader.index + delta >= 0
+    && reader.index + delta < reader.siblings.length)
+    || !!(outer && outer.siblings
+      && outer.index + delta >= 0
+      && outer.index + delta < outer.siblings.length);
   const state = boundaryArm.itemId === reader.item.id
     ? boundaryArm : { armedDelta: 0, armedAt: 0 };
   const result = ComicCore.boundaryAction(state, delta, {
@@ -625,6 +686,17 @@ export async function goVolume(delta, startPage = 0) {
   disarmBoundary(); // explicit volume moves are immediate, arm or not
   const nextIndex = reader.index + delta;
   if (nextIndex < 0 || nextIndex >= reader.siblings.length) {
+    // Chapter boundary inside an archive: fall through to the
+    // outer book's next/previous volume.
+    const outer = reader.outerCtx;
+    if (outer && outer.siblings && outer.siblings.length) {
+      const outerIndex = outer.index + delta;
+      if (outerIndex >= 0 && outerIndex < outer.siblings.length) {
+        await openReaderBook(outer.siblings[outerIndex], outer.siblings,
+          outerIndex, outer.parentPath, startPage);
+        return;
+      }
+    }
     toast(t(delta > 0 ? 'reader.noNextVolume' : 'reader.noPrevVolume'));
     return;
   }

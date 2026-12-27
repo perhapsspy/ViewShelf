@@ -259,6 +259,13 @@ split_bytes('split-rar.part{i}.rar', zip_bytes(pages(jpg, 'jpg', 5)))
 make_zip('nested-chapters.zip',
          [('01화.zip', zip_bytes(pages(jpg, 'jpg'))),
           ('02화.zip', zip_bytes(pages(jpg, 'jpg')))])
+# Exact user report: outer/inner share the Korean name, root info.txt.
+# Inner also carries its own root info.txt beside flat images:
+# that must be absorbed as info, not turn the book into chapters.
+make_zip('이미지콜렉션.zip',
+         [('info.txt', b'a' * 210),
+          ('이미지콜렉션.zip',
+           zip_bytes(pages(jpg, 'jpg') + [('info.txt', b'a' * 210)]))])
 make_zip('nested-mixed.zip',
          pages(jpg, 'jpg', 2) + [('부록.zip', zip_bytes(pages(png, 'png')))])
 
@@ -347,3 +354,19 @@ with tarfile.open(path('evil-symlink.tar'), 'w') as tf:
     info = tarfile.TarInfo('002.jpg')
     info.size = len(jpg)
     tf.addfile(info, io.BytesIO(jpg))
+
+# ------------------------------------------------- 11. v2.8.0 photo/PDF
+from raw_fixture import synthetic_raw, exif_jpeg, minimal_pdf
+os.makedirs(path('photos'), exist_ok=True)
+with open(path('photos/한강 노을.dng'), 'wb') as f:
+    f.write(synthetic_raw(seed=1, label='hangang'))
+with open(path('photos/한강 노을.jpg'), 'wb') as f:
+    f.write(exif_jpeg(seed=1, label='hangang pair'))
+with open(path('photos/IMG_0002.CR2'), 'wb') as f:
+    f.write(synthetic_raw(seed=2, label='cr2'))
+with open(path('photos/IMG_0003.NEF'), 'wb') as f:
+    f.write(synthetic_raw(seed=3, label='nef'))
+with open(path('photos/exif-sample.jpg'), 'wb') as f:
+    f.write(exif_jpeg(seed=4, label='exif'))
+with open(path('sample.pdf'), 'wb') as f:
+    f.write(minimal_pdf(2))

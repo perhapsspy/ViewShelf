@@ -44,7 +44,7 @@ impl ArchiveContents {
         let mut images: Vec<ArchiveEntry> = self
             .entries
             .iter()
-            .filter(|e| !e.is_symlink && is_image_name(&e.name))
+            .filter(|e| !e.is_symlink && (is_image_name(&e.name) || is_raw_name(&e.name)))
             .map(|e| ArchiveEntry { name: e.name.clone(), size: e.size })
             .collect();
         images.sort_by(|a, b| natural_path_compare(&entry_norm(&a.name), &entry_norm(&b.name)));

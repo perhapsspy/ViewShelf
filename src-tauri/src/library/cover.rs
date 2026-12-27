@@ -244,7 +244,7 @@ fn log_ext(path: &Path) -> &'static str {
     const KNOWN: &[&str] = &[
         ".jpg", ".jpeg", ".png", ".webp", ".gif", ".avif", ".jxl", ".bmp", ".jfif",
         ".tif", ".tiff", ".zip", ".cbz", ".rar", ".cbr", ".7z", ".cb7", ".tar",
-        ".cbt", ".tgz", ".txz", ".tbz2", ".tzst", ".epub", ".txt", ".docx", ".hwpx",
+        ".cbt", ".tgz", ".txz", ".tbz2", ".tzst", ".epub", ".txt", ".docx", ".hwpx", ".pdf", ".cr2", ".cr3", ".nef", ".arw", ".dng", ".orf", ".rw2", ".pef", ".raf", ".srw",
     ];
     let ext = ext_of(&path.to_string_lossy());
     KNOWN.iter().copied().find(|k| *k == ext).unwrap_or(".none")
@@ -550,6 +550,46 @@ pub(crate) fn cover_original(
                 .join(format!("text-{}", cache_key(Path::new(&item.path))));
             fs::create_dir_all(&dest_dir).ok()?;
             let dest = dest_dir.join(format!("cover.{ext}"));
+            fs::write(&dest, &bytes).ok()?;
+            Some(dest.to_string_lossy().into_owned())
+        }
+        "photo" => {
+            // RAW cover = embedded preview (or paired JPEG when
+            // the RAW carries none), through the thumb pipeline.
+            let _permit = cover_semaphore().acquire_cancellable(cancelled)?;
+            match photo_page_jpeg(Path::new(&item.path), cache_root) {
+                Some(path) => Some(path.to_string_lossy().into_owned()),
+                None => paired_jpeg(Path::new(&item.path))
+                    .map(|p| p.to_string_lossy().into_owned()),
+            }
+        }
+        "pdf" => {
+            if !plugin_available("pdf") {
+                return None;
+            }
+            let _permit = cover_semaphore().acquire_cancellable(cancelled)?;
+            let bytes = plugin_render("pdf", Path::new(&item.path), 0).ok()?;
+            let dest_dir = cache_root
+                .join("covers")
+                .join(format!("pdf-{}", cache_key(Path::new(&item.path))));
+            fs::create_dir_all(&dest_dir).ok()?;
+            let dest = dest_dir.join("cover.jpg");
+            fs::write(&dest, &bytes).ok()?;
+            Some(dest.to_string_lossy().into_owned())
+        }
+        "video" => {
+            // Windows shell thumbnail first; None falls back to
+            // the frontend play icon.
+            let _permit = cover_semaphore().acquire_cancellable(cancelled)?;
+            let bytes = shell_thumbnail_jpeg(Path::new(&item.path))?;
+            if !valid_thumb_bytes(&bytes) {
+                return None;
+            }
+            let dest_dir = cache_root
+                .join("covers")
+                .join(format!("video-{}", cache_key(Path::new(&item.path))));
+            fs::create_dir_all(&dest_dir).ok()?;
+            let dest = dest_dir.join("cover.jpg");
             fs::write(&dest, &bytes).ok()?;
             Some(dest.to_string_lossy().into_owned())
         }
@@ -862,4 +902,101 @@ pub fn migrate_legacy_thumbs(cache_root: &Path) -> usize {
 
 pub(crate) fn cover_key_for_item(item: &Item) -> String {
     format!("{}:480", cover_key_stem(item))
+}
+
+/// Video cover via the Windows shell thumbnail provider
+/// (IShellItemImageFactory). Any failure returns None and the
+/// frontend shows the play-icon placeholder.
+#[cfg(not(windows))]
+fn shell_thumbnail_jpeg(_path: &Path) -> Option<Vec<u8>> {
+    None
+}
+#[cfg(windows)]
+fn shell_thumbnail_jpeg(path: &Path) -> Option<Vec<u8>> {
+    use windows::core::{Interface, PCWSTR};
+    use windows::Win32::Foundation::SIZE;
+    use windows::Win32::Graphics::Gdi::{
+        CreateCompatibleDC, DeleteDC, DeleteObject, GetDIBits, GetObjectW, BITMAP,
+        BITMAPINFO, BITMAPINFOHEADER, DIB_RGB_COLORS, HBITMAP,
+    };
+    use windows::Win32::System::Com::{
+        CoInitializeEx, CoUninitialize, COINIT_APARTMENTTHREADED,
+    };
+    use windows::Win32::UI::Shell::{
+        IShellItem, IShellItemImageFactory, SHCreateItemFromParsingName,
+        SIIGBF_BIGGERSIZEOK, SIIGBF_RESIZETOFIT,
+    };
+    unsafe {
+        let owned = CoInitializeEx(None, COINIT_APARTMENTTHREADED).is_ok();
+        let result = (|| -> Option<Vec<u8>> {
+            let wide: Vec<u16> = path
+                .to_string_lossy()
+                .encode_utf16()
+                .chain(std::iter::once(0))
+                .collect();
+            let item: IShellItem =
+                SHCreateItemFromParsingName(PCWSTR(wide.as_ptr()), None).ok()?;
+            let factory: IShellItemImageFactory = item.cast().ok()?;
+            let hbmp: HBITMAP = factory
+                .GetImage(
+                    SIZE { cx: 480, cy: 480 },
+                    SIIGBF_RESIZETOFIT | SIIGBF_BIGGERSIZEOK,
+                )
+                .ok()?;
+            if hbmp.is_invalid() {
+                return None;
+            }
+            let mut bmp: BITMAP = std::mem::zeroed();
+            let got = GetObjectW(
+                hbmp.into(),
+                std::mem::size_of::<BITMAP>() as i32,
+                Some(&mut bmp as *mut BITMAP as _),
+            );
+            if got == 0 || bmp.bmWidth <= 0 || bmp.bmHeight == 0 {
+                let _ = DeleteObject(hbmp.into());
+                return None;
+            }
+            let (w, h) = (bmp.bmWidth, bmp.bmHeight.abs());
+            let mut info: BITMAPINFO = std::mem::zeroed();
+            info.bmiHeader = BITMAPINFOHEADER {
+                biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
+                biWidth: w,
+                biHeight: -h,
+                biPlanes: 1,
+                biBitCount: 32,
+                biCompression: 0,
+                ..std::mem::zeroed()
+            };
+            let mut pixels = vec![0u8; (w * h * 4) as usize];
+            let dc = CreateCompatibleDC(None);
+            let lines = GetDIBits(
+                dc,
+                hbmp,
+                0,
+                h as u32,
+                Some(pixels.as_mut_ptr() as _),
+                &mut info,
+                DIB_RGB_COLORS,
+            );
+            let _ = DeleteDC(dc);
+            let _ = DeleteObject(hbmp.into());
+            if lines == 0 {
+                return None;
+            }
+            let mut rgb = Vec::with_capacity((w * h * 3) as usize);
+            for px in pixels.chunks_exact(4) {
+                rgb.extend_from_slice(&[px[2], px[1], px[0]]);
+            }
+            let img = image::RgbImage::from_raw(w as u32, h as u32, rgb)?;
+            let mut out = std::io::Cursor::new(Vec::new());
+            image::DynamicImage::ImageRgb8(img)
+                .write_to(&mut out, image::ImageFormat::Jpeg)
+                .ok()?;
+            Some(out.into_inner())
+        })();
+        if owned {
+            CoUninitialize();
+        }
+        result
+    }
 }

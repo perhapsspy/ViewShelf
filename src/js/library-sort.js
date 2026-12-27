@@ -1,6 +1,7 @@
 /* Library view basis/order + search matching. */
 import { $, els, library, settings } from './state.js';
 import { parseTagsEnabled } from './util.js';
+import { cullMatches } from './culling.js';
 
 export function libraryBasis() { return ComicCore.normalizeBasis(settings.libraryBasis); }
 export function libraryOrder() { return ComicCore.normalizeOrder(settings.libraryOrder); }
@@ -86,6 +87,7 @@ export function searchMatcher() {
   const parseTags = parseTagsEnabled();
   const dupes = duplicatesOnly ? duplicateMap() : null;
   return (item) => {
+    if (!cullMatches(item)) return false;
     if (dupes && !dupes.has(item.id)) return false;
     return !query || cachedHaystack(item, basis, parseTags).includes(query);
   };

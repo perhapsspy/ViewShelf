@@ -57,10 +57,29 @@ if (window.viewer.onFullscreenChanged) {
     if (fs && !was) toast(t('fullscreen.entered'));
   });
 }
+/* Hidden bars are inert + visibility:hidden (v2.8.5): keyboard
+   focus and screen readers must not reach invisible controls. */
+export function syncBarInert() {
+  const hidden = view === 'reader'
+    && !document.body.classList.contains('ui-visible');
+  for (const bar of document.querySelectorAll('.floating-bar')) {
+    if ('inert' in bar) bar.inert = hidden;
+    bar.setAttribute('aria-hidden', hidden ? 'true' : 'false');
+  }
+}
+/* Auto-hide exceptions: an open bar menu or keyboard focus
+   inside a bar keeps the bars up. */
+function uiAutoHideBlocked() {
+  if (document.querySelector('.bar-menu:not(.hidden)')) return true;
+  const ae = document.activeElement;
+  return !!(ae && ae !== document.body && ae.closest
+    && ae.closest('.floating-bar'));
+}
 export function showUi() {
   pokeCursor();
   document.body.classList.add('ui-visible');
   document.body.classList.remove('ui-hidden');
+  syncBarInert();
   clearTimeout(uiTimer);
   if (!settings.menuPinned && !uiPointerOnBar) {
     uiTimer = setTimeout(() => hideUi(), 2400);
@@ -69,11 +88,13 @@ export function showUi() {
 export function hideUi(force = false) {
   if (view !== 'reader') return;
   if (settings.menuPinned && !force) return;
+  if (!force && uiAutoHideBlocked()) return;
   if (!els.settingsPanel.classList.contains('hidden')) return;
   if (!els.thumbDrawer.classList.contains('hidden')) return;
   clearTimeout(uiTimer);
   document.body.classList.remove('ui-visible');
   document.body.classList.add('ui-hidden');
+  syncBarInert();
 }
 export function toggleUi() {
   if (document.body.classList.contains('ui-visible')) hideUi(true);
@@ -88,6 +109,7 @@ for (const bar of document.querySelectorAll('.floating-bar')) {
     clearTimeout(uiTimer);
     document.body.classList.add('ui-visible');
     document.body.classList.remove('ui-hidden');
+    syncBarInert();
   });
   bar.addEventListener('mouseleave', () => {
     uiPointerOnBar = false;
@@ -109,6 +131,7 @@ els.readerView.addEventListener('click', (e) => {
   if (!els.thumbDrawer.classList.contains('hidden')) return;
   toggleUi();
 });
+syncBarInert();
 els.pinBtn.addEventListener('click', () => {
   saveSettings({ menuPinned: !settings.menuPinned }).then(showUi);
   showUi();
@@ -163,6 +186,12 @@ export function augmentItemContextMenu(item, event, actions = {}) {
   // the archive). Nested archives are excluded — the backend
   // command takes only a path, so it would list the OUTER archive;
   // it needs a nestedEntry parameter to support those.
+  if (item.kind === 'video' && open) {
+    additions.push({
+      at: 0,
+      btn: contextMenuButton(t('video.play'), () => open(item)),
+    });
+  }
   if (item.path && (item.kind === 'archive'
       || item.kind === 'archive-chapter')) {
     additions.push({

@@ -240,8 +240,20 @@ assert.deepStrictEqual(core.selectionRangeIds(rangeItems, 'b', 'gone'), []);
 // Delete model: kinds, single/multi, plan details, danger.
 assert.ok(core.isDeletableKind('archive') && core.isDeletableKind('folder')
   && core.isDeletableKind('container'));
-assert.ok(!core.isDeletableKind('archive-chapter')
-  && !core.isDeletableKind('nested-archive'));
+assert.ok(core.isDeletableKind('archive-chapter'));
+assert.ok(!core.isRenamableKind('archive-chapter'));
+/* Nested-archive deletes the outer file; rename must not. */
+assert.ok(core.isDeletableKind('nested-archive'));
+assert.ok(!core.isRenamableKind('nested-archive')
+  && core.isRenamableKind('archive'));
+const nestedDel = core.deleteConfirmModel({
+  items: [{ name: '안쪽', fileName: '안쪽.zip', kind: 'nested-archive',
+    path: 'C:\\책\\이미지콜렉션.zip', size: 2048 }],
+  plan: { ok: true, count: 1, totalBytes: 2048, deletableCount: 1 },
+  permanent: false, locale: 'ko',
+});
+assert.strictEqual(nestedDel.lines[0].params.name, '이미지콜렉션.zip');
+assert.ok(nestedDel.lines.some((l) => l.key === 'delete.line.nestedOuter'));
 const single = core.deleteConfirmModel({
   items: [{ name: '책 1', fileName: '책 1.zip', kind: 'archive', size: 2048 }],
   plan: { ok: true, count: 1, totalBytes: 2048, splitExtraCount: 2 },
@@ -554,7 +566,7 @@ console.log('core.test.js: v2.0.0 ViewShelf tests passed');
   const dark = themeForBackground('#111111', 45, 0);
   assert.strictEqual(dark.light, false);
   assert.strictEqual(dark.vars['--text'], '#f0f0f0');
-  assert.strictEqual(dark.vars['--glass'], 'rgba(34, 38, 50, 0.550)');
+  assert.strictEqual(dark.vars['--glass'], 'rgba(34, 38, 50, 0.720)'); // v2.8.5 alpha floor
   assert.strictEqual(dark.vars['--bg-alpha'], '1.000');
   const light = themeForBackground('#f5f5f0', 45, 0);
   assert.strictEqual(light.light, true);
@@ -571,13 +583,52 @@ console.log('core.test.js: v2.0.0 ViewShelf tests passed');
   }
   // Transparency sliders clamp; glass strong stays more opaque.
   const ghost = themeForBackground('#111111', 80, 80);
-  assert.strictEqual(ghost.vars['--glass'], 'rgba(34, 38, 50, 0.200)');
+  assert.strictEqual(ghost.vars['--glass'], 'rgba(34, 38, 50, 0.720)'); // floor beats slider
   assert.strictEqual(ghost.vars['--bg-alpha'], '0.200');
   const solid = themeForBackground('#111111', 0, 0);
   assert.strictEqual(solid.vars['--glass'], 'rgba(34, 38, 50, 1.000)');
   const clamped = themeForBackground('not-a-color', 999, -5);
   assert.strictEqual(clamped.vars['--bg-rgb'], '17, 17, 17');
-  assert.strictEqual(clamped.vars['--glass'], 'rgba(34, 38, 50, 0.200)');
+  assert.strictEqual(clamped.vars['--glass'], 'rgba(34, 38, 50, 0.720)');
   assert.strictEqual(clamped.vars['--bg-alpha'], '1.000');
+  // v2.8.4: primary button + star colors keep contrast on
+  // light and dark glass alike.
+  for (const theme of [dark, light]) {
+    assert.ok(contrastRatio(parseHexColor('#ffffff'),
+      parseHexColor(theme.vars['--accent-strong'])) >= 4.5,
+      'white on accent-strong >= 4.5');
+    assert.ok(theme.vars['--star-off'] && theme.vars['--star-on'],
+      'star colors themed');
+  }
+  assert.ok(contrastRatio(parseHexColor(light.vars['--star-on']),
+    parseHexColor('#ffffff')) >= 3, 'light star-on visible on white');
   console.log('core.test.js: adaptive theme checks passed');
+}
+
+// v2.8.5 glass contrast floors + semantic theme vars.
+{
+  const { themeForBackground, parseHexColor, contrastRatio } = core;
+  for (const bg of ['#111111', '#ffffff']) {
+    const theme = themeForBackground(bg, 80, 0);
+    const glass = /rgba\((\d+), (\d+), (\d+), ([\d.]+)\)/
+      .exec(theme.vars['--glass']);
+    assert.ok(Number(glass[4]) >= 0.72, 'glass alpha floor');
+    const panel = /rgba\((\d+), (\d+), (\d+), ([\d.]+)\)/
+      .exec(theme.vars['--glass-panel']);
+    assert.ok(Number(panel[4]) >= 0.97, 'settings panel near-opaque');
+    for (const key of ['--danger', '--warn', '--badge-bg',
+      '--pick-text', '--reject-text', '--raw-badge-bg']) {
+      assert.ok(theme.vars[key], `${key} themed`);
+    }
+    // Dark glass composited over a white page: light text holds.
+    if (!theme.light) {
+      const a = Number(glass[4]);
+      const comp = { r: Math.round(34 * a + 255 * (1 - a)),
+        g: Math.round(38 * a + 255 * (1 - a)),
+        b: Math.round(50 * a + 255 * (1 - a)) };
+      assert.ok(contrastRatio(comp, parseHexColor(theme.vars['--text'])) >= 4.5,
+        'text contrast on glass over white page');
+    }
+  }
+  console.log('core.test.js: v2.8.5 glass checks passed');
 }

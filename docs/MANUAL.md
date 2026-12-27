@@ -20,9 +20,15 @@ scroll.
   run. Choose "More info → Run anyway". Alternatively, check
   "Unblock" in the zip file's Properties before extracting, and
   it runs without a warning. Repeat for each new version.
-- Updates are manual: download the new zip and replace the exe.
-  Settings and thumbnails stay in `viewshelf.db` and carry over.
-  There is no auto-update.
+- Updates: at startup the app checks for a new version (turn
+  this off in settings) and shows a notice bar when one exists.
+  Nothing downloads until you click. The new exe is
+  hash-verified, the current exe is kept as `.exe.old`, and the
+  app restarts into the new version; the old exe is deleted
+  only after the new version has started successfully, and
+  restored if the restart fails. Manual updating works too:
+  download the new zip and replace the exe. Settings and
+  thumbnails stay in `viewshelf.db` and carry over.
 - Coming from Comic Viewer (v1.x)? Put `viewshelf.exe` in the
   same folder and the old `comic-viewer.db` is migrated to
   `viewshelf.db` automatically on first launch (settings,
@@ -77,7 +83,13 @@ scroll.
   (CP949/UTF-8/UTF-16) and chapter-heading splitting; DOCX/HWPX
   extract body text. Text renders as plain text only, so book
   scripts and external resources never run or load.
-- **Not supported**: PDF and legacy DOC/HWP.
+- **RAW photos**: TIFF-family RAW (CR2, CR3, NEF, ARW, DNG, ORF,
+  RW2, PEF, RAF, SRW, …) shows its embedded preview JPEG. A
+  same-stem JPG is treated as a RAW+JPG pair and shown once.
+- **PDF**: pages render once the optional pdfium plugin is
+  installed. Without it, PDFs list normally and opening one
+  shows the install notice bar.
+- **Not supported**: legacy DOC/HWP.
 - **Nested archives**: archives inside archives open too — the
   outer archive plus up to two nested levels; deeper nesting is
   refused for safety. TXT/EPUB/DOCX/HWPX inside an archive open
@@ -158,7 +170,19 @@ scroll.
   Recycle Bin (NAS etc.) say "permanent" in the first
   confirmation popup, so one approval is enough. Split archives
   delete all parts together. Items inside an archive cannot be
-  deleted.
+  deleted individually: deleting a chapter or nested archive
+  deletes the whole outer file, and reading continues with the
+  next item outside it.
+- **Convert to ZIP**: a single archive can be converted to a
+  plain ZIP from its overflow menu; large non-ZIP archives also
+  get a suggestion bar. Conversion replaces the original file
+  and keeps only the images. Non-image entries (info text,
+  ComicInfo, and similar) are dropped and any password is
+  removed. A confirmation dialog states this first, including
+  how many non-image entries would be lost. Chapters, nested
+  archives, and multi-book containers cannot be converted.
+  Duplicate entry names, and output beyond plain ZIP limits
+  (4 GB total or per file, 65,535 entries), are refused.
 - **Right-click menu**: Open / Open from start (only when the
   saved position is past the start) / Edit name / Rename
   (pattern batch) / Delete / Delete permanently / View archive
@@ -265,6 +289,46 @@ focus is in a text field such as search (fullscreen
 `F11`/`Alt+Enter`, `Ctrl+,`, and Esc are the exceptions). Mouse
 back/forward buttons turn pages (Shift: previous/next volume).
 
+## 5.5 Photo culling and plugins
+
+- Opening a photo folder lists photos as covers; clicking one
+  pages through every photo in the folder.
+- Rate `0`-`5`, pick `P`, reject `X` — in the photo view and on
+  library multi-selections, plus context-menu and selection-bar
+  buttons. Auto-advance after rating is a setting.
+- Marks save to `.xmp` sidecars and the DB in parallel;
+  Lightroom/Bridge/Capture One read the same sidecars, and
+  existing sidecar fields are preserved. Sidecar saving can be
+  turned off in settings.
+- Folders with photos show filter chips (all / pick / reject /
+  unrated / rating threshold), plus a bulk reject-delete button
+  when rejects exist.
+- Compare: select 2-4 photos and press `C`. Wheel zoom and drag
+  pan stay synchronized across cells; `Tab` moves focus and
+  `0`-`5`/`P`/`X` rate the focused cell. `Esc` closes.
+- EXIF lives under More → Info; a one-line overlay and a
+  histogram can be enabled in settings.
+- Deleting a RAW can take its paired JPG along (setting); the
+  `.xmp` sidecar always goes with the photo.
+- Plugins: RAW develop and PDF rendering ship as optional
+  plugins to keep the core exe small. Download from the notice
+  bar or Settings (Advanced > Plugins): the official release
+  asset and hash manifest are verified, files land in `plugins/`
+  next to the exe. A plugin loads when first used, not at
+  startup, so installing applies without restart. The network
+  is used for the startup update check (can be turned off) and
+  when you click download. On failure, retry from the notice
+  bar. Manual placement: put the release zip as-is, or its DLL,
+  into the `plugins/` folder next to the exe or the settings
+  folder's `plugins/`; only those two folders are searched, and
+  a zip installs on first use. Replacing a DLL that is already
+  loaded needs an app restart, which settings indicate. A
+  `.sha256` file beside a DLL makes the app refuse to load it
+  on hash mismatch.
+- The RAW plugin develops uncompressed TIFF/DNG sensor data;
+  compressed RAW (CR2/NEF/ARW, …) falls back to the largest
+  embedded preview.
+
 ## 6. Settings
 
 Open settings with `Ctrl+,` or the gear button, and use its
@@ -326,8 +390,10 @@ default.
   are regenerated automatically. It can be turned off in
   settings.
 - **Paths are plaintext**: recent folders, continue-viewing,
-  per-folder view, per-book settings, and the folder index are
-  stored with their paths in plaintext. Thumbnail encryption and
+  per-folder view, per-book settings, the folder index, photo
+  rating marks (path, rating, pick/reject flag), and the paths
+  where the convert-to-ZIP suggestion was dismissed are stored
+  with their paths in plaintext. Thumbnail encryption and
   DPAPI-wrapped passwords do not hide these paths, so the DB
   file itself is not meant for sharing — sharing it can reveal
   recent folders and the book you were reading.

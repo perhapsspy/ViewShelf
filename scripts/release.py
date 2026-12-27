@@ -1,15 +1,16 @@
 #!/usr/bin/env python3
 """Build the portable ViewShelf exe and zip it for manual distribution.
 
-Auto-update was removed in v1.6.1 (the Cloudflare R2 channel cost
-more in approval prompts than it saved), so this script no longer
-signs a manifest or uploads anything. It cross-builds the Windows
+The in-app updater (startup check, click-to-download from GitHub
+releases, hash-verified exe swap) reads the manifest this script
+writes, but uploading stays manual. It cross-builds the Windows
 exe and writes releases/viewshelf-portable-v<version>.zip
 containing the exe, a README.txt with links (GitHub, manual,
 support), and copies of the manual/FAQ under docs/. The exe stays
 portable on its own; the extra files are documentation only.
 """
 import argparse
+import hashlib
 import json
 import os
 import subprocess
@@ -112,8 +113,16 @@ def main():
         z.writestr("README.txt", readme_txt(ver))
         for name, doc_data in docs:
             z.writestr(f"docs/{name}", doc_data)
+    manifest = {
+        "version": ver,
+        "zip": zip_path.name,
+        "zipSha256": hashlib.sha256(zip_path.read_bytes()).hexdigest(),
+        "exeSha256": hashlib.sha256(data).hexdigest(),
+    }
+    (ROOT / "releases" / "viewshelf-update.json").write_text(
+        json.dumps(manifest, indent=2) + "\n")
     print(f"built v{ver}: {zip_path} (exe {len(data)} bytes, "
-          f"README.txt + {len(docs)} docs)")
+          f"README.txt + {len(docs)} docs) + viewshelf-update.json")
 
 
 if __name__ == "__main__":

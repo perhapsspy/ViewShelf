@@ -114,15 +114,33 @@
     clearBookSettings: (key) => invoke('clear_book_settings', { key }),
     openLog: () => invoke('open_log'),
     openSupportLink: () => invoke('open_support_link'),
+    openVideo: (path) => invoke('open_video', { path }),
     // Delete (v2.0.0): plan first for the confirmation summary, then
     // delete (recycle bin unless permanent). Results carry per-item
     // errorKind tokens the UI localizes.
-    planDelete: (items) => invoke('plan_delete', { items }),
-    deleteItems: (items, permanent) => invoke('delete_items', { items, permanent }),
+    planDelete: (items, pairDelete) => invoke('plan_delete', { items, pairDelete: !!pairDelete }),
+    deleteItems: (items, permanent, pairDelete) => invoke('delete_items', { items, permanent, pairDelete: !!pairDelete }),
     renameItems: (pairs) => invoke('rename_items', { pairs }),
     revealInExplorer: (path) => invoke('reveal_in_explorer', { path }),
     listArchiveEntries: (path) => invoke('list_archive_entries', { path }),
     pathsExist: (paths) => invoke('paths_exist', { paths }),
+    // Photo culling + plugins (v2.8.0).
+    getPhotoMarks: (paths) => invoke('get_photo_marks', { paths }),
+    setPhotoMark: (path, rating, flag, writeXmp, flagChanged) =>
+      invoke('set_photo_mark', { path, rating, flag, writeXmp: !!writeXmp, flagChanged: !!flagChanged }),
+    getExif: (path) => invoke('get_exif', { path }),
+    getPhotoImage: (path) => invoke('get_photo_image', { path })
+      .then((res) => (res && res.ok && res.path
+        ? { ok: true, url: convertFileSrc(res.path) } : res)),
+    pluginStatus: () => invoke('plugin_status'),
+    downloadPlugin: (kind) => invoke('download_plugin', { kind }),
+    checkUpdate: () => invoke('check_update'),
+    downloadUpdate: () => invoke('download_update'),
+    convertArchive: (item) => invoke('convert_archive', { item }),
+    convertPreview: (item) => invoke('convert_preview', { item }),
+    cancelConvert: () => invoke('cancel_convert'),
+    onConvertProgress: (cb) => { T.event.listen('convert-progress', (e) => cb(e.payload)); },
+    onPluginProgress: (cb) => { T.event.listen('plugin-progress', (e) => cb(e.payload)); },
     logEvent: (message) => invoke('log_event', { message }).catch(() => {}),
     // HTML5 drop files carry no path in Tauri; native drag-drop below does.
     getPathForFile: () => null,

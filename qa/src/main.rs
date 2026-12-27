@@ -2,6 +2,66 @@
 #[path = "../../src-tauri/src/db.rs"] mod db;
 #[path = "../../src-tauri/src/library.rs"] mod library;
 use std::path::{Path, PathBuf};
+
+/// Minimal stored-method zip writer for QA fixtures.
+fn write_stored_zip(path: &Path, entries: &[(&str, &[u8])]) {
+    fn crc32(data: &[u8]) -> u32 {
+        let mut crc = 0xFFFF_FFFFu32;
+        for &b in data {
+            crc ^= b as u32;
+            for _ in 0..8 {
+                crc = if crc & 1 != 0 { 0xEDB8_8320 ^ (crc >> 1) } else { crc >> 1 };
+            }
+        }
+        crc ^ 0xFFFF_FFFF
+    }
+    let mut out: Vec<u8> = Vec::new();
+    let mut cd: Vec<u8> = Vec::new();
+    for (name, data) in entries {
+        let crc = crc32(data);
+        let size = data.len() as u32;
+        let offset = out.len() as u32;
+        out.extend_from_slice(b"PK\x03\x04");
+        out.extend_from_slice(&20u16.to_le_bytes());
+        out.extend_from_slice(&0u16.to_le_bytes());
+        out.extend_from_slice(&0u16.to_le_bytes());
+        out.extend_from_slice(&0u16.to_le_bytes());
+        out.extend_from_slice(&0u16.to_le_bytes());
+        out.extend_from_slice(&crc.to_le_bytes());
+        out.extend_from_slice(&size.to_le_bytes());
+        out.extend_from_slice(&size.to_le_bytes());
+        out.extend_from_slice(&(name.len() as u16).to_le_bytes());
+        out.extend_from_slice(&0u16.to_le_bytes());
+        out.extend_from_slice(name.as_bytes());
+        out.extend_from_slice(data);
+        cd.extend_from_slice(b"PK\x01\x02");
+        cd.extend_from_slice(&20u16.to_le_bytes());
+        cd.extend_from_slice(&20u16.to_le_bytes());
+        cd.extend_from_slice(&0u16.to_le_bytes());
+        cd.extend_from_slice(&0u16.to_le_bytes());
+        cd.extend_from_slice(&0u16.to_le_bytes());
+        cd.extend_from_slice(&0u16.to_le_bytes());
+        cd.extend_from_slice(&crc.to_le_bytes());
+        cd.extend_from_slice(&size.to_le_bytes());
+        cd.extend_from_slice(&size.to_le_bytes());
+        cd.extend_from_slice(&(name.len() as u16).to_le_bytes());
+        cd.extend_from_slice(&[0u8; 12]);
+        cd.extend_from_slice(&offset.to_le_bytes());
+        cd.extend_from_slice(name.as_bytes());
+    }
+    let cd_offset = out.len() as u32;
+    out.extend_from_slice(&cd);
+    out.extend_from_slice(b"PK\x05\x06");
+    out.extend_from_slice(&0u16.to_le_bytes());
+    out.extend_from_slice(&0u16.to_le_bytes());
+    out.extend_from_slice(&(entries.len() as u16).to_le_bytes());
+    out.extend_from_slice(&(entries.len() as u16).to_le_bytes());
+    out.extend_from_slice(&(cd.len() as u32).to_le_bytes());
+    out.extend_from_slice(&cd_offset.to_le_bytes());
+    out.extend_from_slice(&0u16.to_le_bytes());
+    std::fs::write(path, out).unwrap();
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     if args.get(1).map(|s| s.as_str()) == Some("bench-startup") {
@@ -704,6 +764,137 @@ fn main() {
         return;
     }
 
+
+    if args.get(1).map(|s| s.as_str()) == Some("photo-test") {
+        // v2.8.0: RAW preview/EXIF/XMP/pairing + PDF plugin-missing.
+        let fixtures = PathBuf::from(&args[2]);
+        let work = PathBuf::from(&args[3]);
+        let _ = std::fs::remove_dir_all(&work);
+        std::fs::create_dir_all(&work).unwrap();
+        let photos = fixtures.join("photos");
+        let items = library::scan_folder(&photos);
+        let photo_items: Vec<_> = items.iter().filter(|i| i.kind == "photo").collect();
+        let paired = photo_items.iter().filter(|i| i.paired_jpeg).count();
+        println!("PHOTOTEST scan photos={} paired={} total={}",
+            photo_items.len(), paired, items.len());
+        let dng = photos.join("한강 노을.dng");
+        let preview = library::raw_preview(&dng);
+        println!("PHOTOTEST preview ok={} w={} h={}",
+            preview.is_some(),
+            preview.as_ref().map(|p| p.width).unwrap_or(0),
+            preview.as_ref().map(|p| p.height).unwrap_or(0));
+        let exif = library::photo_exif(&dng);
+        println!("PHOTOTEST exif summary={}",
+            exif.as_ref().map(|e| e.summary()).unwrap_or_default());
+        let jpg_exif = library::photo_exif(&photos.join("한강 노을.jpg"));
+        println!("PHOTOTEST jpeg-exif ok={}",
+            jpg_exif.map(|e| !e.summary().is_empty()).unwrap_or(false));
+        // XMP roundtrip on a copy, preserving unknown fields.
+        let copy = work.join("복사본.dng");
+        std::fs::copy(&dng, &copy).unwrap();
+        let sidecar = library::xmp_sidecar_path(&copy);
+        std::fs::write(&sidecar,
+            "<x:xmpmeta xmlns:x=\"adobe:ns:meta/\"><rdf:RDF xmlns:rdf=\"http://www.w3.org/1999/02/22-rdf-syntax-ns#\"><rdf:Description rdf:about=\"\" xmlns:xmp=\"http://ns.adobe.com/xap/1.0/\" xmp:CreatorTool=\"OtherTool\"/></rdf:RDF></x:xmpmeta>").unwrap();
+        let wrote = library::write_xmp_mark(&copy,
+            library::PhotoMark { rating: 4, flag: "pick" },
+            Some("pick")).is_ok();
+        let read = library::read_xmp_mark(&copy);
+        let preserved = std::fs::read_to_string(&sidecar)
+            .map(|s| s.contains("OtherTool")).unwrap_or(false);
+        println!("PHOTOTEST xmp wrote={} rating={} flag={} preserved={}",
+            wrote,
+            read.as_ref().map(|m| m.rating).unwrap_or(0),
+            read.as_ref().map(|m| m.flag).unwrap_or(""),
+            preserved);
+        // v2.8.5 XMP: rating-only write preserves a foreign Label;
+        // Rating -1 reads back as rating 0 + reject flag.
+        std::fs::write(&sidecar,
+            "<x:xmpmeta xmlns:x=\"adobe:ns:meta/\"><rdf:RDF xmlns:rdf=\"http://www.w3.org/1999/02/22-rdf-syntax-ns#\"><rdf:Description rdf:about=\"\" xmlns:xmp=\"http://ns.adobe.com/xap/1.0/\" xmp:Rating=\"2\" xmp:Label=\"Blue\"/></rdf:RDF></x:xmpmeta>").unwrap();
+        let _ = library::write_xmp_mark(&copy,
+            library::PhotoMark { rating: 5, flag: "" }, None);
+        let label_kept = std::fs::read_to_string(&sidecar)
+            .map(|x| x.contains("xmp:Label=\"Blue\"")).unwrap_or(false);
+        std::fs::write(&sidecar,
+            "<x:xmpmeta xmlns:x=\"adobe:ns:meta/\"><rdf:RDF xmlns:rdf=\"http://www.w3.org/1999/02/22-rdf-syntax-ns#\"><rdf:Description rdf:about=\"\" xmlns:xmp=\"http://ns.adobe.com/xap/1.0/\" xmp:Rating=\"-1\"/></rdf:RDF></x:xmpmeta>").unwrap();
+        let neg = library::read_xmp_mark(&copy);
+        println!("PHOTOTEST xmp-label kept={} neg-rating={} neg-flag={}",
+            label_kept,
+            neg.as_ref().map(|m| m.rating).unwrap_or(-99),
+            neg.as_ref().map(|m| m.flag).unwrap_or(""));
+        // PDF without plugin -> notice token.
+        let pdf_item = library::scan_folder(&fixtures).into_iter()
+            .find(|i| i.kind == "pdf");
+        println!("PHOTOTEST pdf-item found={}", pdf_item.is_some());
+        if let Some(item) = pdf_item {
+            let opened = library::open_book(&item, &work, &|_| {}, &|| false);
+            println!("PHOTOTEST pdf-open err={}",
+                opened.err().unwrap_or_default());
+        }
+        // Plugin hash refusal: bogus dll + wrong sidecar.
+        library::set_plugins_base(&work);
+        let plugins = work.join("plugins");
+        std::fs::create_dir_all(&plugins).unwrap();
+        std::fs::write(plugins.join("viewshelf-raw.dll"), b"not a dll").unwrap();
+        std::fs::write(plugins.join("viewshelf-raw.dll.sha256"),
+            "0".repeat(64)).unwrap();
+        let status = library::plugin_status("raw");
+        println!("PHOTOTEST plugin-hash state={}", status.state);
+        // v2.8.5 manual placement: a plugin ZIP in plugins/ reads
+        // as installed on a status query WITHOUT being unpacked
+        // or loaded; first actual use unpacks it.
+        let _ = std::fs::remove_file(plugins.join("viewshelf-raw.dll"));
+        let _ = std::fs::remove_file(plugins.join("viewshelf-raw.dll.sha256"));
+        write_stored_zip(&plugins.join("viewshelf-plugin-raw.zip"),
+            &[("viewshelf-raw.dll", b"not a dll")]);
+        let status = library::plugin_status("raw");
+        let before_use = plugins.join("viewshelf-raw.dll").is_file();
+        let _ = library::plugin_render("raw", &dng, 0);
+        println!("PHOTOTEST plugin-local-zip installed={} state={} before-use={}",
+            plugins.join("viewshelf-raw.dll").is_file(), status.state,
+            before_use);
+        // v2.8.4 convert replaces the original in place.
+        let conv_dir = work.join("conv");
+        std::fs::create_dir_all(&conv_dir).unwrap();
+        let conv_src = conv_dir.join("변환대상.zip");
+        std::fs::copy(fixtures.join("plain.zip"), &conv_src).unwrap();
+        let conv_item = library::scan_folder(&conv_dir).into_iter()
+            .find(|i| i.kind == "archive");
+        let conv = conv_item.as_ref().map(|item|
+            library::convert_archive(item, &work.join("conv-cache"), &|_| {}));
+        let conv_ok = matches!(&conv, Some(Ok(v)) if v["replaced"] == true
+            && v["path"].as_str() == Some(conv_src.to_string_lossy().as_ref()));
+        let leftovers = std::fs::read_dir(&conv_dir).map(|d| d.count())
+            .unwrap_or(0);
+        println!("PHOTOTEST convert-replace ok={} files={}", conv_ok, leftovers);
+        // v2.8.5 convert refusals: virtual kinds, duplicate entry
+        // names; preview counts non-image entries for the dialog.
+        let mut chapter = conv_item.clone().unwrap();
+        chapter.kind = "archive-chapter".to_string();
+        let chapter_err = library::convert_archive(
+            &chapter, &work.join("conv-cache"), &|_| {})
+            .err().unwrap_or_default();
+        let dup_src = conv_dir.join("dup.zip");
+        write_stored_zip(&dup_src, &[
+            ("001.jpg", b"a"), ("001.jpg", b"b"), ("info.txt", b"x")]);
+        let dup_item = library::scan_folder(&conv_dir).into_iter()
+            .find(|i| i.path.ends_with("dup.zip"));
+        let dup_err = dup_item.as_ref().map(|item|
+            library::convert_preview(item).err().unwrap_or_default())
+            .unwrap_or_default();
+        let ci_src = conv_dir.join("ci.cbz");
+        std::fs::copy(fixtures.join("comicinfo.cbz"), &ci_src).unwrap();
+        let ci_item = library::scan_folder(&conv_dir).into_iter()
+            .find(|i| i.path.ends_with("ci.cbz"));
+        let ci_preview = ci_item.as_ref()
+            .and_then(|item| library::convert_preview(item).ok());
+        println!("PHOTOTEST convert-refuse chapter={} dup={} nonimage={}",
+            chapter_err, dup_err,
+            ci_preview.as_ref()
+                .map(|v| v["nonImageCount"].as_u64().unwrap_or(99))
+                .unwrap_or(99));
+        println!("PHOTOTEST DONE");
+        return;
+    }
     if args.get(1).map(|s| s.as_str()) == Some("cancel-test") {
         // Slow listing must abort promptly when cancelled.
         let target = PathBuf::from(&args[2]);

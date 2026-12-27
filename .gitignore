@@ -24,3 +24,6 @@ qa/core-test-bin
 *.db
 *.log
 *.log.1
+# Plugins (v2.8.0): build outputs + fetched pdfium binary
+plugins-src/*/target/
+vendor/pdfium/

@@ -542,6 +542,20 @@ const TABLE_SPECS: &[TableSpec] = &[
         ],
     },
     TableSpec {
+        name: "photo_marks",
+        create_sql: "CREATE TABLE photo_marks (
+             path TEXT PRIMARY KEY,
+             rating INTEGER NOT NULL DEFAULT 0,
+             flag TEXT NOT NULL DEFAULT '',
+             updated_at INTEGER NOT NULL)",
+        columns: &[
+            ("path", "TEXT", true),
+            ("rating", "INT", false),
+            ("flag", "TEXT", false),
+            ("updated_at", "INT", false),
+        ],
+    },
+    TableSpec {
         name: "folder_view",
         create_sql: "CREATE TABLE folder_view (
              key TEXT PRIMARY KEY,
@@ -722,6 +736,7 @@ fn ensure_schema(conn: &Connection) -> Result<bool, rusqlite::Error> {
         ("idx_folder_index_updated", "folder_index", "updated_at"),
         ("idx_book_settings_updated", "book_settings", "updated_at"),
         ("idx_book_progress_updated", "book_progress", "updated_at"),
+        ("idx_photo_marks_updated", "photo_marks", "updated_at"),
     ] {
         let existing: Option<(String, Option<String>)> = conn
             .query_row(
@@ -1871,6 +1886,95 @@ pub fn save_book_settings(key: &str, data: &serde_json::Value) -> bool {
 
 pub fn get_book_settings(key: &str) -> Option<serde_json::Value> {
     db()?.with_read(|conn| get_book_settings_conn(conn, key))
+}
+
+/* ---------------- photo culling marks (v2.8.0) ----------------
+   Rating/flag per photo path, mirrored to the XMP sidecar by
+   the caller when that setting is on. The DB copy is what makes
+   badges/filters fast without reading every sidecar at scan. */
+
+pub fn save_photo_mark(path: &str, rating: i32, flag: &str) -> bool {
+    let Some(db) = db() else { return false };
+    // Rating -1 normalizes to 0 + reject flag (v2.8.5): the
+    // stored model is rating 0..=5, reject only in the flag.
+    let flag = if matches!(flag, "pick" | "reject") { flag }
+        else if rating < 0 { "reject" } else { "" };
+    let rating = rating.clamp(0, 5);
+    db.with_write(|conn| {
+        if rating == 0 && flag.is_empty() {
+            conn.execute("DELETE FROM photo_marks WHERE path = ?1", params![path])
+                .is_ok()
+        } else {
+            conn.execute(
+                "INSERT INTO photo_marks (path, rating, flag, updated_at)
+                 VALUES (?1, ?2, ?3, ?4)
+                 ON CONFLICT(path) DO UPDATE SET
+                   rating = excluded.rating, flag = excluded.flag,
+                   updated_at = excluded.updated_at",
+                params![path, rating, flag, now_ms()],
+            )
+            .is_ok()
+        }
+    })
+}
+
+/// Marks for many paths in one query: path -> (rating, flag).
+pub fn photo_marks_for(
+    paths: &[String],
+) -> std::collections::HashMap<String, (i32, String)> {
+    let mut out = std::collections::HashMap::new();
+    let Some(db) = db() else { return out };
+    if paths.is_empty() {
+        return out;
+    }
+    db.with_read(|conn| {
+        for chunk in paths.chunks(400) {
+            let placeholders = chunk.iter().map(|_| "?").collect::<Vec<_>>().join(",");
+            let sql = format!(
+                "SELECT path, rating, flag FROM photo_marks WHERE path IN ({placeholders})"
+            );
+            if let Ok(mut stmt) = conn.prepare(&sql) {
+                let params: Vec<&dyn rusqlite::ToSql> =
+                    chunk.iter().map(|p| p as &dyn rusqlite::ToSql).collect();
+                if let Ok(rows) = stmt.query_map(params.as_slice(), |r| {
+                    Ok((
+                        r.get::<_, String>(0)?,
+                        r.get::<_, i32>(1)?,
+                        r.get::<_, String>(2)?,
+                    ))
+                }) {
+                    for row in rows.flatten() {
+                        // Legacy rows may carry rating -1.
+                        let flag = if matches!(row.2.as_str(), "pick" | "reject") {
+                            row.2
+                        } else if row.1 < 0 {
+                            "reject".to_string()
+                        } else {
+                            String::new()
+                        };
+                        out.insert(row.0, (row.1.clamp(0, 5), flag));
+                    }
+                }
+            }
+        }
+    });
+    out
+}
+
+pub fn delete_photo_marks_for_paths(paths: &[String]) {
+    if paths.is_empty() {
+        return;
+    }
+    let Some(db) = db() else { return };
+    db.with_write(|conn| {
+        for chunk in paths.chunks(400) {
+            let placeholders = chunk.iter().map(|_| "?").collect::<Vec<_>>().join(",");
+            let sql = format!("DELETE FROM photo_marks WHERE path IN ({placeholders})");
+            let params: Vec<&dyn rusqlite::ToSql> =
+                chunk.iter().map(|p| p as &dyn rusqlite::ToSql).collect();
+            let _ = conn.execute(&sql, params.as_slice());
+        }
+    });
 }
 
 /// Clear every override for one book (back to global defaults).
@@ -3964,4 +4068,27 @@ mod concurrency_tests {
             "all racers agree on the stored key");
         let _ = std::fs::remove_dir_all(&dir);
     }
+}
+
+/// Move photo marks with renamed photos (swap-safe via temp keys).
+pub fn rename_photo_marks_batch(renames: &[(String, String)]) {
+    let renames: Vec<_> = renames.iter().filter(|(o, n)| o != n).collect();
+    if renames.is_empty() {
+        return;
+    }
+    let Some(db) = db() else { return };
+    db.with_write(|conn| {
+        for (i, (old, _)) in renames.iter().enumerate() {
+            let _ = conn.execute(
+                "UPDATE photo_marks SET path = ?1 WHERE path = ?2",
+                rusqlite::params![format!("\u{1}rename-{i}"), old],
+            );
+        }
+        for (i, (_, new)) in renames.iter().enumerate() {
+            let _ = conn.execute(
+                "UPDATE OR REPLACE photo_marks SET path = ?1 WHERE path = ?2",
+                rusqlite::params![new, format!("\u{1}rename-{i}")],
+            );
+        }
+    });
 }

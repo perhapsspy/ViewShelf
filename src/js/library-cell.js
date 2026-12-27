@@ -10,6 +10,7 @@ import {
 } from './library.js';
 import { kindLabel } from './breadcrumb.js';
 import { duplicateInfoFor } from './library-sort.js';
+import { isRawSource, itemMark, markBadgeText } from './culling.js';
 import { augmentItemContextMenu } from './menu.js';
 import { createResumeProgressEl, resumeProgressFor } from './resume.js';
 import {
@@ -40,6 +41,8 @@ export function createLibItemEl(item) {
     : item.kind === 'nested-archive' ? '📦'
     : item.kind === 'unsupported' ? '🚫'
     : item.kind === 'text' ? (item.ext === '.epub' ? '📗' : item.ext === '.docx' ? '📘' : item.ext === '.hwpx' ? '📙' : '📄')
+    : item.kind === 'video' ? '▶'
+    : item.kind === 'pdf' ? '📄'
     : item.kind === 'archive' || item.kind === 'archive-chapter' ? '📕' : '🖼';
   const coverEl = document.createElement('div');
   coverEl.className = 'cover';
@@ -75,6 +78,32 @@ export function createLibItemEl(item) {
     const badge = document.createElement('span');
     badge.className = 'dup-badge';
     badge.textContent = t('dup.badge', { n: dup.count });
+    coverEl.appendChild(badge);
+  }
+  /* Rating/flag badge (v2.8.0): bottom-left of the cover,
+     preserved by covers.applyCoverUrl like the dup badge. */
+  if (item.kind === 'photo') {
+    const mark = itemMark(item);
+    const text = markBadgeText(mark);
+    if (text) {
+      const badge = document.createElement('span');
+      badge.className = 'mark-badge'
+        + (mark.flag === 'reject' ? ' reject' : mark.flag === 'pick' ? ' pick' : '');
+      badge.textContent = text;
+      coverEl.appendChild(badge);
+    }
+    // RAW badge only on actual RAW files, never on a JPEG.
+    if (isRawSource(item.path)) {
+      const rawBadge = document.createElement('span');
+      rawBadge.className = 'raw-badge';
+      rawBadge.textContent = item.pairedJpeg ? 'RAW+JPG' : 'RAW';
+      coverEl.appendChild(rawBadge);
+    }
+  }
+  if (item.kind === 'video') {
+    const badge = document.createElement('span');
+    badge.className = 'video-badge';
+    badge.textContent = '▶';
     coverEl.appendChild(badge);
   }
   const checkEl = document.createElement('input');
@@ -123,7 +152,7 @@ export function createLibItemEl(item) {
   nameEl.title = t('inline.hint');
   nameEl.addEventListener('click', (e) => {
     if (selectionMode || e.ctrlKey || e.metaKey || e.shiftKey) return;
-    if (!ComicCore.isDeletableKind(item.kind)) return;
+    if (!ComicCore.isRenamableKind(item.kind)) return;
     e.preventDefault();
     e.stopPropagation();
     if (hooks.startInlineRename) hooks.startInlineRename(item, el);
@@ -166,11 +195,13 @@ export function createLibItemEl(item) {
       return;
     }
     markLibrarySelected(item.id);
+    el.focus({ preventScroll: true });
     openLibraryItem(item);
   });
   el.addEventListener('contextmenu', (e) => {
     e.preventDefault();
     markLibrarySelected(item.id);
+    el.focus({ preventScroll: true });
     if (hooks.itemContextMenu) hooks.itemContextMenu(item, e);
     // Extra entries (open-from-start / archive contents / reveal
     // fallback) are appended by menu.js onto the menu delete.js

@@ -224,8 +224,11 @@ pub(crate) fn analyze_folder_depth(
             if subdirs.len() < 2 {
                 subdirs.push(path);
             }
-        } else if is_image_name(&name) {
+        } else if is_image_name(&name) || is_raw_name(&name) {
             images += 1;
+        } else if is_pdf_name(&name) || is_video_name(&name) {
+            others += 1;
+            archives += 1;
         } else if is_unsupported_book_name(&name) {
             // Listed with a reason, never a gate: a folder of PDFs
             // is a container the user can open and see, not Empty.
@@ -338,7 +341,7 @@ pub(crate) fn unwrap_folder(dir: &Path) -> PathBuf {
 }
 
 pub(crate) fn to_item(e: &Entry, kind: &str) -> Item {
-    let name = if matches!(kind, "archive" | "text" | "unsupported") {
+    let name = if matches!(kind, "archive" | "text" | "unsupported" | "photo" | "pdf" | "video") {
         archive_stem(&e.name)
     } else {
         e.name.clone()
@@ -360,6 +363,9 @@ pub(crate) fn to_item(e: &Entry, kind: &str) -> Item {
         page_count: None,
         nested_entry: None,
         metadata: None,
+        rating: 0,
+        flag: String::new(),
+        paired_jpeg: false,
     }
 }
 
@@ -387,6 +393,9 @@ pub(crate) fn split_item(first: &Entry, info: &SplitInfo, total_size: u64) -> It
         page_count: None,
         nested_entry: None,
         metadata: None,
+        rating: 0,
+        flag: String::new(),
+        paired_jpeg: false,
     }
 }
 
@@ -535,6 +544,9 @@ pub fn scan_folder_stream_ex(
     let mut pending: Vec<usize> = Vec::new();
     let mut held_rar: Vec<usize> = Vec::new();
     let mut held_split: Vec<usize> = Vec::new();
+    // RAW photos + JPEGs wait for pairing (RAW+JPEG = one item).
+    let mut held_photo: Vec<usize> = Vec::new();
+    let mut held_jpeg: Vec<usize> = Vec::new();
     let flush = |chunk: &mut Vec<Item>, total: &mut usize, emit: &mut dyn FnMut(Vec<Item>)| {
         if !chunk.is_empty() {
             *total += chunk.len();
@@ -578,6 +590,12 @@ pub fn scan_folder_stream_ex(
             } else if split_part_info(&entry.name).is_some() {
                 // Grouped after enumeration (needs all siblings).
                 held_split.push(idx);
+            } else if is_raw_name(&entry.name) {
+                held_photo.push(idx);
+            } else if is_pdf_name(&entry.name) {
+                chunk.push(to_item(entry, "pdf"));
+            } else if is_video_name(&entry.name) {
+                chunk.push(to_item(entry, "video"));
             } else if is_unsupported_book_name(&entry.name) {
                 chunk.push(to_item(entry, "unsupported"));
             } else if is_text_book_name(&entry.name) {
@@ -588,6 +606,8 @@ pub fn scan_folder_stream_ex(
                 } else {
                     chunk.push(to_item(entry, "archive"));
                 }
+            } else if matches!(ext_of(&entry.name).as_str(), ".jpg" | ".jpeg" | ".jfif") {
+                held_jpeg.push(idx);
             } else if is_image_name(&entry.name) {
                 direct_images += 1;
             } else if is_known_non_archive_name(&entry.name) {
@@ -651,6 +671,59 @@ pub fn scan_folder_stream_ex(
     flush(&mut chunk, &mut total, emit);
     if truncated || cancelled() {
         return outcome(total, truncated);
+    }
+    // RAW photos: one item each; a same-stem JPEG is absorbed
+    // into the pair instead of counting as a loose image.
+    {
+        let raw_stems: std::collections::HashSet<String> = held_photo
+            .iter()
+            .filter_map(|&idx| {
+                entries[idx]
+                    .path
+                    .file_stem()
+                    .map(|s| s.to_string_lossy().to_lowercase())
+            })
+            .collect();
+        let jpeg_stems: std::collections::HashSet<String> = held_jpeg
+            .iter()
+            .filter_map(|&idx| {
+                entries[idx]
+                    .path
+                    .file_stem()
+                    .map(|s| s.to_string_lossy().to_lowercase())
+            })
+            .collect();
+        for &idx in &held_jpeg {
+            let stem = entries[idx]
+                .path
+                .file_stem()
+                .map(|s| s.to_string_lossy().to_lowercase())
+                .unwrap_or_default();
+            if !raw_stems.contains(&stem) {
+                direct_images += 1;
+            }
+        }
+        for &idx in &held_photo {
+            if total + chunk.len() >= MAX_ITEMS {
+                truncated = true;
+                break;
+            }
+            let mut item = to_item(&entries[idx], "photo");
+            let stem = entries[idx]
+                .path
+                .file_stem()
+                .map(|s| s.to_string_lossy().to_lowercase())
+                .unwrap_or_default();
+            item.paired_jpeg = jpeg_stems.contains(&stem);
+            chunk.push(item);
+            if chunk.len() >= CHUNK {
+                flush(&mut chunk, &mut total, emit);
+            }
+        }
+        flush(&mut chunk, &mut total, emit);
+        if truncated || cancelled() {
+            return outcome(total, truncated);
+        }
     }
     // Split fragments no shown set absorbed (e.g. a lone
     // "book.002"): fall back to the signature sniff, as before.
@@ -759,6 +832,9 @@ pub fn scan_folder_stream_ex(
             page_count: None,
             nested_entry: None,
             metadata: None,
+            rating: 0,
+            flag: String::new(),
+            paired_jpeg: false,
         });
     }
     flush(&mut chunk, &mut total, emit);
@@ -848,7 +924,15 @@ pub fn collect_images_cancellable(
                 return;
             }
         }
-        for e in read_entries_cancellable(dir, cancelled) {
+        let entries_here = read_entries_cancellable(dir, cancelled);
+        let raw_stems: std::collections::HashSet<String> = entries_here
+            .iter()
+            .filter(|e| !e.is_dir && is_raw_name(&e.name))
+            .filter_map(|e| {
+                e.path.file_stem().map(|s| s.to_string_lossy().to_lowercase())
+            })
+            .collect();
+        for e in entries_here {
             if out.len() >= MAX_PAGES || cancelled() {
                 return;
             }
@@ -862,8 +946,18 @@ pub fn collect_images_cancellable(
                 if recursive && depth < 8 && !e.is_symlink {
                     walk(&e.path, &rel_path, depth + 1, recursive, cancelled, visited, out);
                 }
-            } else if is_image_name(&e.name) {
+            } else if is_raw_name(&e.name) {
                 out.push(PageImage { name: rel_path, path: e.path });
+            } else if is_image_name(&e.name) {
+                // RAW+JPEG pair: the RAW page represents both.
+                let paired = matches!(ext_of(&e.name).as_str(), ".jpg" | ".jpeg" | ".jfif")
+                    && e.path
+                        .file_stem()
+                        .map(|s| raw_stems.contains(&s.to_string_lossy().to_lowercase()))
+                        .unwrap_or(false);
+                if !paired {
+                    out.push(PageImage { name: rel_path, path: e.path });
+                }
             }
         }
     }
@@ -1066,6 +1160,12 @@ pub fn index_from_entries(
             }
         } else if entry.is_dir {
             items.push(to_item(entry, "container"));
+        } else if is_raw_name(&entry.name) {
+            items.push(to_item(entry, "photo"));
+        } else if is_pdf_name(&entry.name) {
+            items.push(to_item(entry, "pdf"));
+        } else if is_video_name(&entry.name) {
+            items.push(to_item(entry, "video"));
         } else if is_unsupported_book_name(&entry.name) {
             items.push(to_item(entry, "unsupported"));
         } else if is_text_book_name(&entry.name) {
@@ -1103,6 +1203,9 @@ pub fn index_from_entries(
             page_count: None,
             nested_entry: None,
             metadata: None,
+            rating: 0,
+            flag: String::new(),
+            paired_jpeg: false,
         });
     }
     let (total, sections) = build_folder_index(&items, basis, order, parse_tags);

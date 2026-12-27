@@ -15,9 +15,10 @@ import { loadResumeSlot } from './resume.js';
 import {
   $, els, library, libraryNavStates, librarySelectedId, multiSelectedIds,
   hooks, reader, resumeSlot, selectionAnchorId, selectionMode,
-  setSelectionAnchorId, setSelectionMode, view,
+  setSelectionAnchorId, setSelectionMode, settings, view,
 } from './state.js';
 import { hideLoading, logEvent, showLoading, toast } from './util.js';
+import { cullMenuEntries, syncCullCompareBtn } from './culling.js';
 // </imports>
 
 /* ---------- multi-selection ---------- */
@@ -77,6 +78,7 @@ export function setSelectionIds(ids) {
 export function selectionChanged() {
   refreshSelectionClasses();
   updateSelectionBar();
+  syncCullCompareBtn();
 }
 export function clearSelection() {
   if (!multiSelectedIds.size && !selectionAnchorId) {
@@ -148,7 +150,9 @@ function showDeletePrompt({ title, lines, confirmLabel, danger, result }) {
     cancelBtn.textContent = t('common.cancel');
     cancelBtn.classList.toggle('hidden', !!result);
     $('deleteOverlay').classList.remove('hidden');
-    confirmBtn.focus();
+    // Danger confirmations default to Cancel: a stray Enter
+    // must not delete/replace.
+    (danger && !result ? cancelBtn : confirmBtn).focus();
   });
 }
 function hideDeletePrompt(value) {
@@ -207,15 +211,17 @@ export function openItemContextMenu(item, event) {
   const targets = multiSelectedIds.has(item.id) && multiSelectedIds.size > 1
     ? selectedItems() : [item];
   const deletable = targets.some((i) => ComicCore.isDeletableKind(i.kind));
+  const renamable = targets.some((i) => ComicCore.isRenamableKind(i.kind));
   const entries = [
     { label: t('menu.open'), action: () => openLibraryItem(item) },
+    ...cullMenuEntries(targets),
     {
-      label: t('menu.renameInline'), disabled: !deletable,
+      label: t('menu.renameInline'), disabled: !renamable,
       action: () => hooks.startInlineRename
         && hooks.startInlineRename(item),
     },
     {
-      label: t('menu.renamePattern'), disabled: !deletable,
+      label: t('menu.renamePattern'), disabled: !renamable,
       action: () => hooks.openRename && hooks.openRename(targets),
     },
     {
@@ -302,7 +308,7 @@ async function executeDelete(targets, permanent) {
   showLoading(t('delete.deleting'));
   setLoadingCancelVisible(false);
   try {
-    const response = await window.viewer.deleteItems(targets, permanent);
+    const response = await window.viewer.deleteItems(targets, permanent, settings.cullPairDelete !== false);
     const results = (response && response.results) || [];
     const byId = new Map(results.map((r) => [r.id, r]));
     const byPath = new Map(results.map((r) => [r.path, r]));
@@ -327,15 +333,46 @@ async function executeDelete(targets, permanent) {
   }
 }
 
+function isVirtualArchiveItem(item) {
+  return item && (item.kind === 'archive-chapter'
+    || item.kind === 'nested-archive');
+}
+/* Chapter/nested delete removes the WHOLE outer file, so every
+   sibling sharing its path is gone too: the next volume is the
+   outer list's next item, never another chapter of the deleted
+   file (v2.8.5). */
+function outerAfterDelete(item) {
+  const outer = reader ? reader.outerCtx : null;
+  if (!outer || !outer.siblings) return null;
+  const remaining = outer.siblings.filter((i) => i.path !== item.path);
+  const next = outer.siblings.slice((outer.index || 0) + 1)
+    .find((i) => i.path !== item.path) || null;
+  const prev = outer.siblings.slice(0, outer.index || 0).reverse()
+    .find((i) => i.path !== item.path) || null;
+  return { outer, remaining, next, prev };
+}
 function returnToLibraryAfterDelete(item) {
+  clearSelection();
+  if (isVirtualArchiveItem(item)) {
+    const ctx = outerAfterDelete(item);
+    const parentPath = (ctx && ctx.outer.parentPath)
+      || (reader ? reader.parentPath : null);
+    const neighbor = ctx ? (ctx.next || ctx.prev) : null;
+    if (parentPath) {
+      openLibrary(parentPath, {
+        restore: true, selectedId: neighbor ? neighbor.id : undefined,
+      });
+    } else {
+      renderLibrary({ resetScroll: true });
+    }
+    return;
+  }
   const parentPath = reader ? reader.parentPath : null;
   const siblings = (reader && reader.siblings) || [];
   const at = siblings.findIndex((i) => i.id === item.id);
   const neighbor = siblings[at + 1] || siblings[at - 1] || null;
-  clearSelection();
   if (parentPath && !library.virtualArchive
       && library.path === parentPath && library.items.length) {
-    // Parent list still in memory: drop the item, restore like backBtn.
     const state = libraryNavStates.get(libraryStateKey())
       || { scrollTop: 0, search: els.search.value };
     state.selectedId = neighbor ? neighbor.id : null;
@@ -355,12 +392,22 @@ function returnToLibraryAfterDelete(item) {
    the same basis/sort order the siblings already follow; only
    when there is no next volume return to the library. */
 async function openNextAfterDelete(item) {
+  clearSelection();
+  if (isVirtualArchiveItem(item)) {
+    const ctx = outerAfterDelete(item);
+    if (ctx && ctx.next && hooks.openReaderBook) {
+      await hooks.openReaderBook(ctx.next, ctx.remaining,
+        ctx.remaining.indexOf(ctx.next), ctx.outer.parentPath, 0);
+      return;
+    }
+    returnToLibraryAfterDelete(item);
+    return;
+  }
   const parentPath = reader ? reader.parentPath : null;
   const siblings = (reader && reader.siblings) || [];
   const at = siblings.findIndex((i) => i.id === item.id);
   const remaining = siblings.filter((i) => i.id !== item.id);
   const next = at >= 0 ? remaining[at] : null;
-  clearSelection();
   if (library.items.length) removeLibraryItems([item.id]);
   if (next && hooks.openReaderBook) {
     await hooks.openReaderBook(next, remaining, at, parentPath, 0);
@@ -380,7 +427,20 @@ async function finalizeDelete({ succeeded, failed, recycled, permanentCount, con
     for (const { item } of failed) multiSelectedIds.add(item.id);
     if (failed.length) setSelectionAnchorId(failed[0].item.id);
     if (succeeded.length) {
-      removeLibraryItems(succeeded.map((i) => i.id));
+      // A deleted chapter/nested item took its whole outer file:
+      // every virtual item sharing that path leaves the list.
+      const gonePaths = new Set(succeeded
+        .filter((i) => isVirtualArchiveItem(i)).map((i) => i.path));
+      const ids = succeeded.map((i) => i.id);
+      if (gonePaths.size) {
+        for (const item of library.items) {
+          if (gonePaths.has(item.path) && !ids.includes(item.id)) {
+            ids.push(item.id);
+            multiSelectedIds.delete(item.id);
+          }
+        }
+      }
+      removeLibraryItems(ids);
     }
     selectionChanged();
   } else if (readerDeleted) {
@@ -450,7 +510,7 @@ async function requestDeleteInner(items, permanent, context) {
   setLoadingCancelVisible(false);
   let plan = null;
   try {
-    plan = await window.viewer.planDelete(targets);
+    plan = await window.viewer.planDelete(targets, settings.cullPairDelete !== false);
   } catch (err) {
     logEvent('plan_delete_failed', err);
     toast(t('delete.planFailed'));
@@ -518,8 +578,47 @@ export function requestDeleteSelection(permanent) {
   if (!items.length) return Promise.resolve(false);
   return requestDelete(items, permanent, 'library');
 }
-export function requestDeleteReaderItem(permanent) {
-  if (!reader || !reader.item) return Promise.resolve(false);
+export async function requestDeleteReaderItem(permanent) {
+  if (!reader || !reader.item) return false;
+  if (reader.photoBook) {
+    // Delete the photo on screen, not the one originally
+    // clicked, and never fall back to the folder item when the
+    // sibling lookup fails (v2.8.5): build the target from
+    // page.source itself.
+    const page = reader.pages[reader.page];
+    if (page && page.source) {
+      const target = (reader.siblings || [])
+        .find((i) => i.path === page.source && i.kind === 'photo');
+      if (target) {
+        if (target.id !== reader.item.id) {
+          reader.item = target;
+          reader.index = reader.siblings.indexOf(target);
+        }
+        return requestDelete([target], permanent, 'reader');
+      }
+      const name = page.name
+        || String(page.source).split(/[\\/]/).pop() || '';
+      const built = {
+        id: page.source, kind: 'photo', path: page.source,
+        name, fileName: name,
+        ext: name.includes('.') ? `.${name.split('.').pop().toLowerCase()}` : '',
+      };
+      const book = reader;
+      const at = reader.page;
+      const ok = await requestDelete([built], permanent, 'reader');
+      if (ok && reader === book) {
+        // Folder book: drop the deleted page and stay in place.
+        book.pages.splice(at, 1);
+        if (!book.pages.length) {
+          returnToLibraryAfterDelete(book.item);
+        } else {
+          book.page = Math.min(at, book.pages.length - 1);
+          if (hooks.rerenderReader) hooks.rerenderReader();
+        }
+      }
+      return ok;
+    }
+  }
   return requestDelete([reader.item], permanent, 'reader');
 }
 
