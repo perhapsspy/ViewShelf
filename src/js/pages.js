@@ -62,6 +62,7 @@ export function storePageUrl(page, variant, url) {
   page.urls = page.urls || {};
   page.urls[variant.key] = url;
   page.failed = false;
+  page.unsupported = false;
   if (page._variantFailed === variant.key) page._variantFailed = null;
   refreshPageUrl(page);
 }
@@ -113,6 +114,22 @@ function markVariantFailed(book, indices, variant) {
   }
 }
 
+/* One backend extraction call is bounded by page count AND
+   declared bytes: on a slow card, eight 25MB pages in one call
+   meant the visible page waited for all of them (extraction +
+   downscale) before anything showed. Urgent work also never
+   merges with prefetch (see pumpPageQueue). */
+export const MAX_PAGE_BATCH_PAGES = 8;
+export const MAX_PAGE_BATCH_BYTES = 96 * 1024 * 1024;
+/* Frontend watchdog for one extraction call, scaled by declared
+   size at ~1MB/s (removable-media floor) with a 5-minute base.
+   The old flat 300s killed legit slow-card extractions the
+   backend (activity-aware, up to 30min) would have finished,
+   and the pages were then marked failed. */
+export function pageExtractTimeoutMs(totalBytes) {
+  const scaled = 240000 + Math.max(0, totalBytes || 0) / 1024;
+  return Math.min(3600000, Math.max(300000, scaled));
+}
 export let pageLoadGen = 0;
 export const pageQueue = [];
 export let pageActive = null;
@@ -151,26 +168,50 @@ export function ensurePages(indices, urgent = false, variant = desiredVariant())
       return true;
     });
   if (!missing.length) return Promise.resolve(false);
+  // The page on screen goes first within an urgent request
+  // (webtoon load ranges arrive in index order, current page
+  // somewhere in the middle).
+  if (urgent) {
+    missing.sort((a, b) => Math.abs(a - reader.page) - Math.abs(b - reader.page));
+  }
   // Bound the queue: drop oldest non-urgent prefetch tasks.
   while (pageQueue.length >= 64) {
     const at = pageQueue.findIndex((task) => !task.urgent);
     if (at < 0) break;
     pageQueue.splice(at, 1)[0].resolve();
   }
-  return new Promise((resolve) => {
+  // Chunk into bounded backend calls (count + declared bytes);
+  // the caller's promise resolves when every chunk settles.
+  const chunks = [];
+  let chunk = [];
+  let chunkBytes = 0;
+  for (const i of missing) {
+    const size = reader.pages[i].size || 0;
+    if (chunk.length && (chunk.length >= MAX_PAGE_BATCH_PAGES
+        || chunkBytes + size > MAX_PAGE_BATCH_BYTES)) {
+      chunks.push(chunk);
+      chunk = [];
+      chunkBytes = 0;
+    }
+    chunk.push(i);
+    chunkBytes += size;
+  }
+  if (chunk.length) chunks.push(chunk);
+  const waits = chunks.map((indices) => new Promise((resolve) => {
     pageQueue.push({
-      indices: missing, urgent, variant, resolve,
+      indices, urgent, variant, resolve,
       gen: pageLoadGen, book: reader,
     });
-    if (urgent && pageActive && !pageActive.urgent
-        && missing.some((i) => !pageActive.indices.includes(i)
-          || pageActive.variant.rank < variant.rank)) {
-      // User-visible page preempts prefetch: kill its 7z child now.
-      pageActive.cancelled = true;
-      window.viewer.cancelPages().catch(() => {});
-    }
-    pumpPageQueue();
-  }).then(() => true);
+  }));
+  if (urgent && pageActive && !pageActive.urgent
+      && missing.some((i) => !pageActive.indices.includes(i)
+        || pageActive.variant.rank < variant.rank)) {
+    // User-visible page preempts prefetch: kill its 7z child now.
+    pageActive.cancelled = true;
+    window.viewer.cancelPages().catch(() => {});
+  }
+  pumpPageQueue();
+  return Promise.all(waits).then(() => true);
 }
 export async function pumpPageQueue() {
   if (pageActive) return;
@@ -184,12 +225,22 @@ export async function pumpPageQueue() {
   pageQueue.sort((a, b) => Number(b.urgent) - Number(a.urgent));
   const batch = [pageQueue.shift()];
   const indices = [...batch[0].indices];
-  // Merge queued work into the same extraction run (cap the window so a
-  // huge prefetch never delays the next urgent page for long).
-  while (pageQueue.length && indices.length < 8) {
+  const batchBytes = () => indices.reduce(
+    (sum, i) => sum + (batch[0].book.pages[i].size || 0), 0);
+  // Merge queued work into the same extraction run, bounded by
+  // count and bytes. An urgent batch NEVER absorbs prefetch:
+  // the visible page must not wait for neighbour extraction +
+  // downscale on slow media. Prefetch may absorb urgent work
+  // queued behind it only when it is the same pages (already
+  // covered by alreadyQueued); in practice urgent preempts.
+  while (pageQueue.length && indices.length < MAX_PAGE_BATCH_PAGES) {
     const next = pageQueue[0];
     if (next.book !== batch[0].book) break;
     if (next.variant.key !== batch[0].variant.key) break;
+    if (batch[0].urgent && !next.urgent) break;
+    const nextBytes = next.indices.reduce(
+      (sum, i) => sum + (next.book.pages[i].size || 0), 0);
+    if (batchBytes() + nextBytes > MAX_PAGE_BATCH_BYTES) break;
     batch.push(pageQueue.shift());
     for (const i of next.indices) if (!indices.includes(i)) indices.push(i);
   }
@@ -227,11 +278,12 @@ export async function pumpPageQueue() {
       // would fire minutes after a successful extraction and cancel
       // whatever unrelated extraction is in flight then.
       let timer = null;
+      const totalBytes = requests.reduce((sum, r) => sum + (r.size || 0), 0);
       const timeout = new Promise((_, reject) => {
         timer = setTimeout(() => {
           window.viewer.cancelPages().catch(() => {});
           reject(new Error('PAGE_EXTRACT_TIMEOUT')); // internal token, classified in util.errorKind
-        }, 300000);
+        }, pageExtractTimeoutMs(totalBytes));
       });
       return Promise.race([
         window.viewer.getPages(
@@ -251,6 +303,16 @@ export async function pumpPageQueue() {
         const page = reader.pages[index];
         if (!page) continue;
         if (url) storePageUrl(page, active.variant, url);
+        if (notice === 'unsupported_format') {
+          // e.g. HEIF with no shell renderer: explain once per
+          // book, placeholder carries the reason after that.
+          page.unsupported = true;
+          page.failed = true;
+          if (!active.book._unsupportedNotified) {
+            active.book._unsupportedNotified = true;
+            toast(t('reader.pageUnsupportedFormat'));
+          }
+        }
         if (notice === 'too_many_pixels') {
           // Over the decoded-pixel ceiling: withheld by the
           // backend. Explain once per book, placeholder carries

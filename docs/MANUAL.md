@@ -40,10 +40,12 @@ scroll.
 
 ## 2. Opening books
 
-- **Open folder**: the "Open" button in the top bar or
-  `Ctrl+Shift+O` picks a parent folder and shows its volumes as
-  a cover list.
-- **Open file**: `Ctrl+O` opens a single archive. Opening a
+- **Open folder**: "Open folder" in the top-bar Open menu, or
+  `Ctrl+Shift+O`, picks a parent folder and shows its volumes as
+  a cover list. The folder picker lists folders only; images and
+  files inside appear in the list after opening.
+- **Open file**: "Open file (incl. images)" in the Open menu, or
+  `Ctrl+O`, opens a single image or archive. Opening a
   single image shows the images in its folder starting from that
   page.
 - **Drag & drop**: drop files/folders from Explorer onto the
@@ -75,8 +77,12 @@ scroll.
   opens.
 - **Image folders**: a folder of images is one volume/chapter.
   Supported images: jpg, jpeg, png, webp, gif, avif, jxl, bmp,
-  jfif, tif, tiff (no HEIC; JXL is converted to PNG by a built-in
-  decoder). Hidden files and `__MACOSX` are excluded; images in
+  jfif, tif, tiff, hif/heic/heif (HEIF renders through the Windows
+  shell when the HEIF Image Extensions are installed, with an
+  install notice otherwise; JXL is converted to PNG by a built-in
+  decoder). Camera cards open directly: a DCIM folder with one
+  photo folder unwraps to its contents, and pages stream on
+  demand so slow removable media stays responsive. Hidden files and `__MACOSX` are excluded; images in
   nested folders are included in natural-sort order.
 - **Documents**: EPUB, TXT, DOCX, HWPX. EPUB uses its embedded
   cover and table of contents; TXT gets encoding detection
@@ -85,7 +91,7 @@ scroll.
   scripts and external resources never run or load.
 - **RAW photos**: TIFF-family RAW (CR2, CR3, NEF, ARW, DNG, ORF,
   RW2, PEF, RAF, SRW, …) shows its embedded preview JPEG. A
-  same-stem JPG is treated as a RAW+JPG pair and shown once.
+  same-stem JPG or HEIF is treated as a RAW pair and shown once.
 - **PDF**: pages render once the optional pdfium plugin is
   installed. Without it, PDFs list normally and opening one
   shows the install notice bar.
@@ -256,6 +262,12 @@ scroll.
   groups show a dot (●); the ↺ button resets one group and
   "Reset this book's settings" resets all. Overrides follow
   renames and are removed on delete.
+- **LUT preview**: the More menu's "LUT preview" applies a
+  built-in preset (film, cinema, vintage, mono, warm/cool,
+  high/low contrast) or your own .cube file (1D/3D) at
+  0-100% strength. Loaded files stay in the list across
+  restarts and can be removed from it. Page mode only;
+  original files are never changed.
 - **Deleting while reading**: `Del` sends the current volume to
   the Recycle Bin, `Shift+Del` deletes it permanently.
 
@@ -325,9 +337,11 @@ back/forward buttons turn pages (Shift: previous/next volume).
   loaded needs an app restart, which settings indicate. A
   `.sha256` file beside a DLL makes the app refuse to load it
   on hash mismatch.
-- The RAW plugin develops through LibRaw: maker formats
-  (CR2/CR3/NEF/ARW/ORF/RW2/PEF/RAF/SRW/DNG, …) with per-camera
-  color matrices and the as-shot white balance. The plugin zip
+- The RAW plugin develops through LibRaw (202611 snapshot):
+  maker formats (CR2/CR3/NEF/ARW/ORF/RW2/PEF/RAF/SRW/DNG, …)
+  with per-camera color matrices and the as-shot white
+  balance, cropped to the camera's active area. Nikon HE/HE*
+  NEF (Z6 III/Z8/Z9/Zf/ZR) develops too. The plugin zip
   carries `libraw.dll` plus its LGPL license text. Files LibRaw
   refuses fall back to the embedded preview.
 

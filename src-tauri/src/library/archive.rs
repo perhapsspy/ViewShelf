@@ -398,6 +398,12 @@ pub(crate) fn kill_child(child: &mut std::process::Child, pid: u32) {
     unregister_child(pid);
 }
 
+/// Listing time budget by archive size: 120s base plus ~4MB/s
+/// of whole-file scan, capped at 15 minutes.
+pub(crate) fn list_timeout_secs(archive_bytes: u64) -> u64 {
+    (120 + archive_bytes / (4 * 1024 * 1024)).clamp(120, 900)
+}
+
 /// Run `7z l -slt` once with an optional password. stdin is closed so
 /// an encrypted archive fails fast instead of prompting forever.
 /// Output is byte-capped and the run is time-capped; exceeding
@@ -407,7 +413,7 @@ pub(crate) fn run_seven_list(
     password: Option<&str>,
     cancelled: &dyn Fn() -> bool,
 ) -> Result<String, SevenFail> {
-    let _permit = acquire_seven_permit(cancelled)
+    let _permit = acquire_seven_permit(cancelled, false)
         .ok_or_else(SevenFail::cancelled)?;
     let mut cmd = seven_command().map_err(SevenFail::other)?;
     cmd.args(["l", "-slt", "-sccUTF-8", "-scsUTF-8"]);
@@ -441,8 +447,14 @@ pub(crate) fn run_seven_list(
         }
         None => (None, std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false))),
     };
-    // Listing a pathological archive must not hang forever.
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(120);
+    // Listing a pathological archive must not hang forever, but
+    // the budget scales with archive size: some formats scan the
+    // whole file to list, and a multi-GB archive on a camera
+    // card legitimately needs minutes at removable-media speed.
+    // The old flat 120s killed exactly those listings.
+    let archive_bytes = fs::metadata(fs_path(archive)).map(|m| m.len()).unwrap_or(0);
+    let deadline = std::time::Instant::now()
+        + std::time::Duration::from_secs(list_timeout_secs(archive_bytes));
     let status = loop {
         match child.try_wait() {
             Ok(Some(st)) => break st,

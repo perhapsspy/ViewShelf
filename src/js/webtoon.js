@@ -105,7 +105,7 @@ function releaseImg(index) {
 function createPageImg(book, i) {
   const page = book.pages[i];
   const img = document.createElement('img');
-  img.alt = page.failed ? t(page.tooLarge ? 'reader.pageTooLarge' : 'reader.pageFailed') : page.name;
+  img.alt = page.failed ? t(page.tooLarge ? 'reader.pageTooLarge' : page.unsupported ? 'reader.pageUnsupportedFormat' : 'reader.pageFailed') : page.name;
   img.draggable = false;
   img.decoding = 'async';
   img.fetchPriority = i < 3 ? 'high' : 'low';
@@ -244,7 +244,7 @@ function markFailedImg(index) {
   const img = pool.nodes.get(index);
   if (!img) return;
   img.removeAttribute('src');
-  img.alt = t(page && page.tooLarge ? 'reader.pageTooLarge' : 'reader.pageFailed');
+  img.alt = t(page && page.tooLarge ? 'reader.pageTooLarge' : page && page.unsupported ? 'reader.pageUnsupportedFormat' : 'reader.pageFailed');
   if (!(page && page.tooLarge)) {
     img.tabIndex = 0;
     img.setAttribute('role', 'button');
@@ -277,7 +277,10 @@ export function updateWebtoonPool() {
         && page._variantFailed !== variant.key) missing.push(i);
   }
   if (missing.length) {
-    ensurePages(missing, false, variant).then((queued) => {
+    // Pages in the load range include the ones on screen:
+    // urgent, so they preempt prefetch instead of queueing
+    // behind it (book mode already did this for visible pages).
+    ensurePages(missing, missing.includes(reader.page), variant).then((queued) => {
       if (queued && reader === book && pool && pool.book === book) {
         updateWebtoonPool();
       }

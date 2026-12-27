@@ -60,6 +60,78 @@ pub(crate) fn cover_semaphore() -> &'static Semaphore {
     SEM.get_or_init(|| Semaphore { state: Mutex::new(0), cond: Condvar::new(), limit: 4 })
 }
 
+/* Background decode pixel budget. The cover semaphore caps
+   workers at 4, but four concurrent 45-100Mpx decodes (camera
+   card full of high-resolution JPEG/NEF previews) thrash both
+   memory (~4 bytes/px before resize copies) and a slow
+   removable drive, starving the page the user opened. Charge
+   each background thumbnail decode its header pixel count
+   against one budget: small covers still run 4-wide, a 100Mpx
+   decode runs essentially alone. User-path decodes (display
+   downscale) never wait on this budget. */
+pub(crate) const THUMB_DECODE_PIXEL_BUDGET: u64 = 128_000_000;
+
+pub(crate) struct PixelBudgetGuard {
+    charge: u64,
+}
+
+impl Drop for PixelBudgetGuard {
+    fn drop(&mut self) {
+        let (lock, cond) = thumb_pixel_budget();
+        let mut state = lock.lock().unwrap_or_else(|e| e.into_inner());
+        state.used = state.used.saturating_sub(self.charge);
+        cond.notify_all();
+    }
+}
+
+#[derive(Default)]
+struct PixelBudgetState {
+    used: u64,
+    /// Large decodes queued: small ones must not jump ahead of
+    /// them forever (a 128Mpx charge only fits an empty budget).
+    waiting_large: usize,
+}
+
+fn thumb_pixel_budget() -> &'static (Mutex<PixelBudgetState>, Condvar) {
+    static BUDGET: OnceLock<(Mutex<PixelBudgetState>, Condvar)> = OnceLock::new();
+    BUDGET.get_or_init(|| (Mutex::new(PixelBudgetState::default()), Condvar::new()))
+}
+
+/// Charge for one decode: at least 8Mpx (tiny images still cost
+/// a file read on slow media), at most the whole budget (a
+/// single huge decode always proceeds, alone).
+pub(crate) fn thumb_decode_charge(pixels: u64) -> u64 {
+    pixels.clamp(8_000_000, THUMB_DECODE_PIXEL_BUDGET)
+}
+
+pub(crate) fn acquire_thumb_decode_budget(pixels: u64) -> PixelBudgetGuard {
+    let charge = thumb_decode_charge(pixels);
+    let large = charge > THUMB_DECODE_PIXEL_BUDGET / 2;
+    let (lock, cond) = thumb_pixel_budget();
+    let mut state = lock.lock().unwrap_or_else(|e| e.into_inner());
+    let mut queued_large = false;
+    loop {
+        let fits = state.used + charge <= THUMB_DECODE_PIXEL_BUDGET
+            || state.used == 0;
+        // Small decodes yield to a queued large one; the large
+        // waiter itself proceeds as soon as the budget drains.
+        let yields = !large && state.waiting_large > 0 && state.used > 0;
+        if fits && !yields {
+            break;
+        }
+        if large && !queued_large {
+            state.waiting_large += 1;
+            queued_large = true;
+        }
+        state = cond.wait(state).unwrap_or_else(|e| e.into_inner());
+    }
+    if queued_large {
+        state.waiting_large = state.waiting_large.saturating_sub(1);
+    }
+    state.used += charge;
+    PixelBudgetGuard { charge }
+}
+
 pub(crate) fn now_ms() -> i64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -153,6 +225,9 @@ pub struct PageResult {
 impl PageResult {
     fn served(index: usize, path: PathBuf) -> Self {
         PageResult { index, path: Some(path), notice: None }
+    }
+    fn withheld(index: usize, notice: &'static str) -> Self {
+        PageResult { index, path: None, notice: Some(notice) }
     }
 }
 
@@ -514,11 +589,60 @@ pub(crate) fn correct_served_ext(path: &Path) -> PathBuf {
 /// (path, bytes newly written). Every ineligible format and every
 /// failure returns the original unchanged.
 pub(crate) fn maybe_downscale(original: &Path, max_dim: u32) -> (PathBuf, u64) {
+    let dest = downscale_dest(original, max_dim);
+    maybe_downscale_to(original, &dest, max_dim)
+}
+
+/// Display copy at an explicit cache destination. Loose folder /
+/// photo pages use this: their originals live on the user's
+/// (possibly removable, read-only) drive, so the display copy
+/// must never be written beside the original.
+pub(crate) fn maybe_downscale_to(
+    original: &Path,
+    dest: &Path,
+    max_dim: u32,
+) -> (PathBuf, u64) {
     let fallback = || (original.to_path_buf(), 0);
     if !(MIN_MAX_DIM..=MAX_MAX_DIM).contains(&max_dim) {
         return fallback();
     }
     let ext = ext_of(&original.to_string_lossy());
+    if is_heif_name(&original.to_string_lossy()) {
+        // No HEIF decoder in this build or WebView2: the Windows
+        // shell provider renders it (HEIF extensions permitting).
+        // Failure returns the original; the caller withholds it
+        // with an unsupported-format notice instead of serving
+        // bytes the webview cannot show.
+        let fresh = match (fs::metadata(fs_path(dest)), fs::metadata(fs_path(original))) {
+            (Ok(d), Ok(o)) => d.len() > 0 && d.modified().ok() >= o.modified().ok(),
+            _ => false,
+        };
+        if fresh {
+            touch_page(dest);
+            return (dest.to_path_buf(), 0);
+        }
+        let Some(bytes) = shell_thumbnail_jpeg_sized(original, max_dim) else {
+            return fallback();
+        };
+        if let Some(parent) = dest.parent() {
+            let _ = fs::create_dir_all(parent);
+        }
+        static HEIF_SEQ: std::sync::atomic::AtomicU64 =
+            std::sync::atomic::AtomicU64::new(0);
+        let tmp = dest.with_extension(format!(
+            "tmp{}-{}",
+            std::process::id(),
+            HEIF_SEQ.fetch_add(1, std::sync::atomic::Ordering::SeqCst)
+        ));
+        let written = fs::write(fs_path(&tmp), &bytes).is_ok()
+            && fs::rename(fs_path(&tmp), fs_path(dest)).is_ok();
+        if written {
+            touch_page(dest);
+            return (dest.to_path_buf(), bytes.len() as u64);
+        }
+        let _ = fs::remove_file(fs_path(&tmp));
+        return fallback();
+    }
     match ext.as_str() {
         // GIF may be animated (and palette-transparent); AVIF/TIFF
         // have no decoder in this build. Originals are served as-is.
@@ -543,22 +667,21 @@ pub(crate) fn maybe_downscale(original: &Path, max_dim: u32) -> (PathBuf, u64) {
             Err(_) => return fallback(),
         }
     }
-    let dest = downscale_dest(original, max_dim);
     // Reuse a previous display copy when it is at least as new as
     // the original and really is within the bound.
-    let fresh = match (fs::metadata(fs_path(&dest)), fs::metadata(fs_path(original))) {
+    let fresh = match (fs::metadata(fs_path(dest)), fs::metadata(fs_path(original))) {
         (Ok(d), Ok(o)) => {
             d.len() > 0
                 && d.modified().ok() >= o.modified().ok()
-                && image::image_dimensions(fs_path(&dest))
+                && image::image_dimensions(fs_path(dest))
                     .map(|(w, h)| w.max(h) <= max_dim)
                     .unwrap_or(false)
         }
         _ => false,
     };
     if fresh {
-        touch_page(&dest);
-        return (dest, 0);
+        touch_page(dest);
+        return (dest.to_path_buf(), 0);
     }
     let Some(img) = decode_image_file(original) else {
         return fallback();
@@ -582,6 +705,9 @@ pub(crate) fn maybe_downscale(original: &Path, max_dim: u32) -> (PathBuf, u64) {
     // leaves a half-written display copy in the cache.
     static DOWNSCALE_SEQ: std::sync::atomic::AtomicU64 =
         std::sync::atomic::AtomicU64::new(0);
+    if let Some(parent) = dest.parent() {
+        let _ = fs::create_dir_all(parent);
+    }
     let tmp = dest.with_extension(format!(
         "tmp{}-{}",
         std::process::id(),
@@ -605,13 +731,13 @@ pub(crate) fn maybe_downscale(original: &Path, max_dim: u32) -> (PathBuf, u64) {
         if len == 0 || len > MAX_SINGLE_PAGE_BYTES {
             return None;
         }
-        fs::rename(fs_path(&tmp), fs_path(&dest)).ok()?;
+        fs::rename(fs_path(&tmp), fs_path(dest)).ok()?;
         Some(len)
     })();
     match written {
         Some(len) => {
-            touch_page(&dest);
-            (dest, len)
+            touch_page(dest);
+            (dest.to_path_buf(), len)
         }
         None => {
             let _ = fs::remove_file(fs_path(&tmp));
@@ -651,10 +777,13 @@ pub fn photo_page_jpeg(
     cache_root: &Path,
 ) -> Option<PathBuf> {
     let plugin = plugin_available("raw");
+    // "plugin2": pre-fix plugin fallback could return
+    // undecodable bytes that were cached under "plugin";
+    // orphan those entries instead of serving them forever.
     let key = fnv1a_hex(&format!(
         "{}|{}",
         cache_key(src),
-        if plugin { "plugin" } else { "preview" }
+        if plugin { "plugin2" } else { "preview" }
     ));
     let dest = cache_root.join("raw").join(format!("{key}.jpg"));
     if fs::metadata(&dest).map(|m| m.len() > 0).unwrap_or(false) {
@@ -662,7 +791,18 @@ pub fn photo_page_jpeg(
         return Some(dest);
     }
     if plugin {
-        if let Ok(bytes) = plugin_render("raw", src, 0) {
+        // Validate before caching: a plugin returning garbage
+        // (old RAW fallback on CR2/DNG/RAF) must fall through
+        // to the embedded preview, never poison the cache.
+        // plugin_render checks too; this is the cache-site
+        // guard so no future caller path can skip it.
+        if let Ok(bytes) = plugin_render("raw", src, 0)
+            .and_then(|bytes| {
+                jpeg_dimensions(&bytes)
+                    .map(|_| bytes)
+                    .ok_or_else(|| "plugin_render_failed".to_string())
+            })
+        {
             if let Some(parent) = dest.parent() {
                 let _ = fs::create_dir_all(parent);
             }
@@ -681,12 +821,96 @@ pub fn photo_page_jpeg(
     convert_raw_preview(src, &dest).then_some(dest)
 }
 
+/// Lexical containment for loose folder pages: `src` must sit
+/// under `dir` with no parent-directory component anywhere, so
+/// a crafted entry cannot escape the opened folder. (Symlinked
+/// files inside the user's own folder stay servable, as before.)
+pub(crate) fn loose_entry_allowed(dir: &Path, src: &Path) -> bool {
+    use std::path::Component;
+    let clean = |p: &Path| {
+        !p.components()
+            .any(|c| matches!(c, Component::ParentDir))
+    };
+    clean(dir) && clean(src) && src != dir && src.starts_with(dir)
+}
+
+/// Serve one loose photo/folder page on demand. Returns the
+/// result (None = page unavailable) and display-copy bytes
+/// newly written to the cache.
+fn serve_loose_page(
+    src: &Path,
+    cache_root: &Path,
+    req: &PageRequest,
+) -> (Option<PageResult>, u64) {
+    let name = src.to_string_lossy();
+    // Base servable file: RAW -> embedded preview / developed
+    // JPEG in cache; JXL -> transcoded PNG in cache; HEIF ->
+    // shell-rendered JPEG in cache; anything else is itself.
+    let base: PathBuf = if is_raw_name(&name) {
+        match photo_page_jpeg(src, cache_root) {
+            Some(path) => path,
+            None => return (None, 0),
+        }
+    } else if ext_of(&name) == ".jxl" {
+        let dest = cache_root
+            .join("jxl")
+            .join(format!("{}.png", cache_key(src)));
+        if req.force {
+            let _ = fs::remove_file(fs_path(&dest));
+        }
+        if fs::metadata(&dest).map(|m| m.len() > 0).unwrap_or(false)
+            || convert_jxl_to_png(src, &dest)
+        {
+            dest
+        } else {
+            src.to_path_buf()
+        }
+    } else if is_heif_name(&name) {
+        let px = req.max_dim.unwrap_or(2560);
+        let dest = cache_root
+            .join("pages")
+            .join("loose")
+            .join(format!("{}.h{px}.jpg", cache_key(src)));
+        if req.force {
+            let _ = fs::remove_file(fs_path(&dest));
+        }
+        let (served, written) = maybe_downscale_to(src, &dest, px);
+        if served == dest {
+            return (Some(PageResult::served(req.index, served)), written);
+        }
+        // No shell HEIF renderer: explain, never serve bytes
+        // the webview cannot decode as a broken image.
+        return (Some(PageResult::withheld(req.index, "unsupported_format")), 0);
+    } else {
+        src.to_path_buf()
+    };
+    if let Some(max_dim) = req.max_dim {
+        let dest = cache_root
+            .join("pages")
+            .join("loose")
+            .join(format!("{}.d{max_dim}.jpg", cache_key(&base)));
+        if req.force {
+            let _ = fs::remove_file(fs_path(&dest));
+        }
+        let (served, written) = maybe_downscale_to(&base, &dest, max_dim);
+        if served == base && image_over_pixel_limit(&base) {
+            // Display copy could not be made (over the decode
+            // ceiling): withhold with the reason instead of
+            // handing the webview a >100Mpx original to decode.
+            return (Some(PageResult::withheld(req.index, "too_many_pixels")), written);
+        }
+        return (Some(PageResult::served(req.index, served)), written);
+    }
+    (Some(PageResult::served(req.index, base)), 0)
+}
+
 pub fn get_archive_pages_nested(
     archive: &Path,
     cache_root: &Path,
     requests: &[PageRequest],
     nested_entry: Option<&str>,
     cancelled: &dyn Fn() -> bool,
+    low_priority: bool,
 ) -> Result<Vec<PageResult>, String> {
     // PDF book: pages render through the PDF plugin on demand.
     if is_pdf_name(&archive.to_string_lossy()) {
@@ -723,39 +947,58 @@ pub fn get_archive_pages_nested(
         }
         return Ok(out);
     }
-    // Photo book: entry carries the source photo path (same
-    // folder as the opened photo; anything else is refused).
-    if is_raw_name(&archive.to_string_lossy()) {
+    // Loose photo/folder book: entry carries the source file
+    // path. Two shapes share this branch:
+    // - a single opened RAW photo: siblings in its folder only;
+    // - a photo folder book (DCIM/100NC_ZR, a camera card root):
+    //   files under that folder, recursively.
+    // Pages materialize on demand exactly like archive pages —
+    // RAW previews extract per viewed page, display variants are
+    // downscaled into the local cache — instead of extracting
+    // every preview / decoding every original up front, which
+    // on a slow card made opening the folder take minutes.
+    let archive_is_dir = fs::metadata(fs_path(archive))
+        .map(|m| m.is_dir())
+        .unwrap_or(false);
+    if is_raw_name(&archive.to_string_lossy()) || archive_is_dir {
         let parent = archive.parent().map(|p| p.to_path_buf());
         let mut out = Vec::new();
+        let mut written_bytes: u64 = 0;
         for req in requests.iter().take(128) {
             if cancelled() {
                 return Err("취소됨".to_string());
             }
             let src = Path::new(&req.entry);
-            if src.parent().map(|p| p.to_path_buf()) != parent
+            let allowed = if archive_is_dir {
+                loose_entry_allowed(archive, src)
+            } else {
+                src.parent().map(|p| p.to_path_buf()) == parent
+            };
+            if !allowed
                 || !(is_raw_name(&req.entry) || is_image_name(&req.entry))
             {
                 continue;
             }
-            let served = if is_raw_name(&req.entry) {
-                photo_page_jpeg(src, cache_root)
-            } else {
-                Some(src.to_path_buf())
-            };
-            if let Some(path) = served {
-                out.push(PageResult::served(req.index, path));
+            let (result, written) = serve_loose_page(src, cache_root, req);
+            written_bytes = written_bytes.saturating_add(written);
+            if let Some(result) = result {
+                out.push(result);
             }
+        }
+        if written_bytes > 0 {
+            let protected: std::collections::HashSet<PathBuf> =
+                out.iter().filter_map(|r| r.path.clone()).collect();
+            prune_cache_throttled(cache_root, &protected, written_bytes);
         }
         return Ok(out);
     }
     let effective = match nested_entry {
         Some(chain) if !chain.is_empty() => {
-            materialize_nested(archive, &split_chain(chain), cache_root, cancelled, false, MAX_NESTED_BYTES)?
+            materialize_nested(archive, &split_chain(chain), cache_root, cancelled, low_priority, MAX_NESTED_BYTES)?
         }
         _ => first_part_path(archive),
     };
-    get_archive_pages(&effective, cache_root, requests, cancelled)
+    get_archive_pages(&effective, cache_root, requests, cancelled, low_priority)
 }
 
 pub fn get_archive_pages(
@@ -763,6 +1006,7 @@ pub fn get_archive_pages(
     cache_root: &Path,
     requests: &[PageRequest],
     cancelled: &dyn Fn() -> bool,
+    low_priority: bool,
 ) -> Result<Vec<PageResult>, String> {
     let archive = first_part_path(archive);
     let key = cache_key(&archive);
@@ -877,7 +1121,7 @@ pub fn get_archive_pages(
             Some(&contents),
             &|_| {},
             cancelled,
-            false,
+            low_priority,
         ) {
             if e == "취소됨" || e.starts_with("PASSWORD_") || is_fatal_error(&e) {
                 return Err(user_error(&e));
@@ -908,7 +1152,7 @@ pub fn get_archive_pages(
                         Some(&contents),
                         &|_| {},
                         cancelled,
-                        false,
+                        low_priority,
                         false,
                     );
                 }
@@ -1015,6 +1259,12 @@ pub fn get_archive_pages(
             if image_over_pixel_limit(path) {
                 result.path = None;
                 result.notice = Some("too_many_pixels");
+            } else if is_heif_name(&path.to_string_lossy()) {
+                // HEIF original (no display copy could be made):
+                // the webview cannot decode it; say why instead
+                // of showing a broken image.
+                result.path = None;
+                result.notice = Some("unsupported_format");
             }
         }
     }

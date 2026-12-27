@@ -55,6 +55,9 @@ export const SETTING_DEFAULTS = {
   exifOverlay: false, histogram: false,
   pluginNoticeRawDismissed: false, pluginNoticePdfDismissed: false,
   autoUpdateCheck: true, convertDismissedPaths: [],
+  // LUT preview (page mode only, originals untouched): selected is
+  // '' | 'preset:<id>' | 'file:<path>'; user .cube paths persist.
+  lutEnabled: false, lutSelected: '', lutStrength: 100, lutUserFiles: [],
 };
 export function normalizeSettings() {
   // Legacy single librarySort -> basis + order, before defaults
@@ -90,6 +93,9 @@ export function normalizeSettings() {
     Math.round(Number(settings.backgroundTransparency) || 0)));
   if (!['auto', 'ko', 'en'].includes(settings.language)) {
     settings.language = 'auto';
+  }
+  if (window.ComicCore && ComicCore.normalizeLutState) {
+    Object.assign(settings, ComicCore.normalizeLutState(settings));
   }
 }
 export let view = 'library';

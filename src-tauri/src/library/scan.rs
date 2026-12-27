@@ -606,7 +606,7 @@ pub fn scan_folder_stream_ex(
                 } else {
                     chunk.push(to_item(entry, "archive"));
                 }
-            } else if matches!(ext_of(&entry.name).as_str(), ".jpg" | ".jpeg" | ".jfif") {
+            } else if is_camera_pair_image_name(&entry.name) {
                 held_jpeg.push(idx);
             } else if is_image_name(&entry.name) {
                 direct_images += 1;
@@ -950,7 +950,7 @@ pub fn collect_images_cancellable(
                 out.push(PageImage { name: rel_path, path: e.path });
             } else if is_image_name(&e.name) {
                 // RAW+JPEG pair: the RAW page represents both.
-                let paired = matches!(ext_of(&e.name).as_str(), ".jpg" | ".jpeg" | ".jfif")
+                let paired = is_camera_pair_image_name(&e.name)
                     && e.path
                         .file_stem()
                         .map(|s| raw_stems.contains(&s.to_string_lossy().to_lowercase()))

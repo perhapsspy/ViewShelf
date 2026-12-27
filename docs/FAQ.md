@@ -168,9 +168,10 @@ be turned off) and when you click download.
 ## How are RAW photos shown? Where do ratings go?
 
 The core extracts the embedded preview JPEG from the RAW file.
-With the RAW develop plugin, LibRaw develops the sensor data,
-including compressed RAW (CR2/CR3/NEF/ARW, …), with per-camera
-color matrices and the as-shot white balance. Ratings and pick/reject marks save to `.xmp` sidecars
+With the RAW develop plugin, LibRaw (202611 snapshot) develops
+the sensor data, including compressed RAW (CR2/CR3/NEF/ARW, …)
+and Nikon HE/HE* NEF, with per-camera color matrices and the
+as-shot white balance. Ratings and pick/reject marks save to `.xmp` sidecars
 and the DB in parallel, so other tools (Lightroom, …) share
 them.
 

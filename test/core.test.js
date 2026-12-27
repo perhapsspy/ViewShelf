@@ -632,3 +632,142 @@ console.log('core.test.js: v2.0.0 ViewShelf tests passed');
   }
   console.log('core.test.js: v2.8.5 glass checks passed');
 }
+
+// --- LUT preview: .cube parsing, presets, CPU apply ---
+{
+  const identity2 = [
+    '# comment', 'TITLE "Identity"', 'LUT_3D_SIZE 2',
+    '0 0 0', '1 0 0', '0 1 0', '1 1 0',
+    '0 0 1', '1 0 1', '0 1 1', '1 1 1',
+  ].join('\n');
+  const lut = core.parseCubeLut(identity2);
+  assert.strictEqual(lut.type, '3d');
+  assert.strictEqual(lut.size, 2);
+  assert.strictEqual(lut.title, 'Identity');
+  assert.deepStrictEqual(
+    core.applyLutRgb(lut, [0.25, 0.5, 0.75]).map((v) => Math.round(v * 100)),
+    [25, 50, 75], 'identity LUT round-trips (red fastest order)');
+  // Strength blends toward the original.
+  const invert = core.parseCubeLut(identity2.replace(
+    '0 0 0\n1 0 0', '1 1 1\n0 1 1'));
+  const half = core.applyLutRgb(invert, [0, 0, 0], 0.5);
+  assert.ok(Math.abs(half[0] - 0.5) < 1e-6, 'strength 0.5 blends halfway');
+  assert.deepStrictEqual(core.applyLutRgb(invert, [0.2, 0.3, 0.4], 0),
+    [0.2, 0.3, 0.4], 'strength 0 is the original');
+
+  // 1D only, per channel.
+  const lut1d = core.parseCubeLut(
+    'LUT_1D_SIZE 2\n0 0.5 1\n1 0.5 0\n');
+  assert.strictEqual(lut1d.type, '1d');
+  assert.deepStrictEqual(
+    core.applyLutRgb(lut1d, [0.25, 0.9, 0.25]).map((v) => Math.round(v * 100)),
+    [25, 50, 75], '1D LUT maps channels independently');
+
+  // 1D shaper + 3D: shaper rows come first.
+  const shaped = core.parseCubeLut([
+    'LUT_1D_SIZE 2', 'LUT_3D_SIZE 2',
+    '1 0 0', '0 1 1', // shaper: invert-ish endpoints
+    '0 0 0', '1 0 0', '0 1 0', '1 1 0',
+    '0 0 1', '1 0 1', '0 1 1', '1 1 1',
+  ].join('\n'));
+  assert.strictEqual(shaped.shaper.size, 2);
+  assert.deepStrictEqual(
+    core.applyLutRgb(shaped, [0, 0, 0]).map((v) => Math.round(v * 100)),
+    [100, 0, 0], 'shaper applies before the 3D table');
+
+  // DOMAIN_MIN/MAX remaps the input range.
+  const domained = core.parseCubeLut([
+    'LUT_3D_SIZE 2', 'DOMAIN_MIN 0.25 0.25 0.25', 'DOMAIN_MAX 0.75 0.75 0.75',
+    '0 0 0', '1 0 0', '0 1 0', '1 1 0',
+    '0 0 1', '1 0 1', '0 1 1', '1 1 1',
+  ].join('\n'));
+  assert.deepStrictEqual(
+    core.applyLutRgb(domained, [0.5, 0.25, 0.75]).map((v) => Math.round(v * 100)),
+    [50, 0, 100], 'domain normalization');
+  const ranged = core.parseCubeLut(
+    'LUT_1D_SIZE 2\nLUT_1D_INPUT_RANGE 0 2\n0 0 0\n1 1 1\n');
+  assert.deepStrictEqual(ranged.domainMax, [2, 2, 2], 'input range keyword');
+
+  // Malformed input fails loudly, never silently half-applies.
+  for (const bad of ['', 'hello', 'LUT_3D_SIZE 2\n0 0 0\n',
+    'LUT_3D_SIZE 2\n0 0 x\n1 0 0\n0 1 0\n1 1 0\n0 0 1\n1 0 1\n0 1 1\n1 1 1',
+    'LUT_3D_SIZE 2\nDOMAIN_MIN 1 1 1\nDOMAIN_MAX 0 0 0\n'
+      + '0 0 0\n1 0 0\n0 1 0\n1 1 0\n0 0 1\n1 0 1\n0 1 1\n1 1 1']) {
+    assert.throws(() => core.parseCubeLut(bad), /LUT_PARSE/, `rejects: ${bad.slice(0, 24)}`);
+  }
+  assert.throws(() => core.parseCubeLut('LUT_3D_SIZE 128\n'), /LUT_TOO_LARGE/);
+  assert.throws(() => core.parseCubeLut('LUT_1D_SIZE 999999\n'), /LUT_TOO_LARGE/);
+
+  // Built-in presets: broad families, generic ids, sane tables.
+  assert.ok(core.LUT_PRESET_IDS.length >= 8
+    && core.LUT_PRESET_IDS.length <= 12, '8-12 presets');
+  for (const family of ['film-', 'cinema-', 'vintage', 'mono', 'warm',
+    'cool', 'contrast-high', 'contrast-low']) {
+    assert.ok(core.LUT_PRESET_IDS.some((id) => id.startsWith(family)),
+      `preset family ${family}`);
+  }
+  const tables = new Map();
+  for (const id of core.LUT_PRESET_IDS) {
+    const table = core.lutPresetData(id);
+    tables.set(id, table);
+    assert.strictEqual(table.size, 33);
+    assert.strictEqual(table.data.length, 33 ** 3 * 3);
+    for (const v of table.data) assert.ok(v >= 0 && v <= 1, `${id} in range`);
+    // Black/white stay near the ends (no inverted or crushed preset).
+    const black = core.applyLutRgb(table, [0, 0, 0]);
+    const white = core.applyLutRgb(table, [1, 1, 1]);
+    assert.ok(Math.max(...black) < 0.16, `${id} black stays dark`);
+    assert.ok(Math.min(...white) > 0.84, `${id} white stays bright`);
+  }
+  // Pairwise distinct: no two presets are the same look renamed.
+  const ids = [...tables.keys()];
+  for (let i = 0; i < ids.length; i += 1) {
+    for (let j = i + 1; j < ids.length; j += 1) {
+      const a = tables.get(ids[i]).data;
+      const b = tables.get(ids[j]).data;
+      let diff = 0;
+      for (let k = 0; k < a.length; k += 97) diff += Math.abs(a[k] - b[k]);
+      assert.ok(diff > 0.5, `${ids[i]} vs ${ids[j]} distinct`);
+    }
+  }
+  const gray = [0.5, 0.5, 0.5];
+  const warm = core.applyLutRgb(tables.get('warm'), gray);
+  const cool = core.applyLutRgb(tables.get('cool'), gray);
+  assert.ok(warm[0] > warm[2], 'warm shifts gray toward red');
+  assert.ok(cool[2] > cool[0], 'cool shifts gray toward blue');
+  const mono = core.applyLutRgb(tables.get('mono'), [0.8, 0.3, 0.1]);
+  assert.ok(Math.abs(mono[0] - mono[1]) < 1e-6
+    && Math.abs(mono[1] - mono[2]) < 1e-6, 'mono is neutral');
+  const hi = core.applyLutRgb(tables.get('contrast-high'), [0.25, 0.25, 0.25])[0];
+  const lo = core.applyLutRgb(tables.get('contrast-low'), [0.25, 0.25, 0.25])[0];
+  assert.ok(hi < 0.25 && lo > 0.25, 'contrast presets push opposite ways');
+  const tealShadow = core.applyLutRgb(
+    tables.get('cinema-teal-orange'), [0.1, 0.1, 0.1]);
+  assert.ok(tealShadow[2] > tealShadow[0], 'teal shadows');
+  const orangeHi = core.applyLutRgb(
+    tables.get('cinema-teal-orange'), [0.9, 0.9, 0.9]);
+  assert.ok(orangeHi[0] > orangeHi[2], 'warm highlights');
+  assert.throws(() => core.lutPresetData('nope'), /LUT_PARSE/);
+
+  // Persisted-state sanitizing + file labels (Korean paths too).
+  assert.strictEqual(core.lutFileName('C:\\LUTs\\따뜻함.cube'), '따뜻함');
+  assert.strictEqual(core.lutFileName('/home/u/Film.CUBE'), 'Film');
+  const norm = core.normalizeLutState({
+    lutEnabled: true, lutSelected: 'file:C:\\a\\내LUT.cube',
+    lutStrength: 250, lutUserFiles: ['C:\\a\\내LUT.cube', 'c:\\A\\내lut.CUBE', 42, ''],
+  });
+  assert.strictEqual(norm.lutStrength, 100);
+  assert.strictEqual(norm.lutUserFiles.length, 1, 'case-insensitive dedupe');
+  assert.strictEqual(norm.lutEnabled, true);
+  assert.deepStrictEqual(core.normalizeLutState({
+    lutEnabled: true, lutSelected: 'preset:bogus', lutStrength: 'x',
+  }), {
+    lutEnabled: false, lutSelected: '', lutStrength: 100, lutUserFiles: [],
+  });
+  const kept = core.normalizeLutState({
+    lutSelected: 'file:D:\\luts\\x.cube', lutUserFiles: [],
+  });
+  assert.deepStrictEqual(kept.lutUserFiles, ['D:\\luts\\x.cube'],
+    'selected file remembered in the list');
+  console.log('core.test.js: LUT checks passed');
+}

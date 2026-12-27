@@ -156,10 +156,18 @@ pub(crate) fn extract_limits(declared_bytes: u64) -> ExtractLimits {
     let slack = (16 * 1024 * 1024u64).max(declared_bytes / 64);
     ExtractLimits {
         output_cap: declared_bytes.saturating_add(slack),
-        // ~4MB/s floor plus a generous base for solid-block decode;
-        // capped so a hung child cannot run forever.
+        // ~1.5MB/s floor plus a generous base for solid-block
+        // decode. The old 4MB/s floor assumed a local disk: a
+        // camera card / USB stick under thumbnail contention
+        // delivers far less, and for a solid archive the bytes
+        // actually read (the whole block before the requested
+        // pages) are not in `declared_bytes` at all, so legit
+        // extractions were killed as "too slow". Progress also
+        // extends the deadline in run_seven_extract; this is the
+        // no-progress budget, capped so a hung child cannot run
+        // forever.
         timeout: std::time::Duration::from_secs(
-            (90 + declared_bytes / (4 * 1024 * 1024)).clamp(90, 1800),
+            (120 + declared_bytes / (1536 * 1024)).clamp(120, 1800),
         ),
     }
 }
@@ -192,7 +200,7 @@ pub(crate) fn run_seven_extract(
     if only_entries.iter().any(|e| e.starts_with('@')) {
         return Err(SevenFail::fatal("bad entry name".into()));
     }
-    let _permit = acquire_seven_permit(cancelled)
+    let _permit = acquire_seven_permit(cancelled, low_priority)
         .ok_or_else(SevenFail::cancelled)?;
     let mut cmd = seven_command().map_err(SevenFail::other)?;
     #[cfg(windows)]
@@ -278,11 +286,26 @@ pub(crate) fn run_seven_extract(
         }
         None => (None, std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false))),
     };
-    let deadline = std::time::Instant::now() + limits.timeout;
+    /* Activity-aware deadline: `limits.timeout` is a no-progress
+       (stall) budget, not a wall-clock kill. An extraction that
+       is demonstrably moving — 7z percent advancing or staging
+       growing — is never killed for being slow, which on a
+       camera card is the normal case, not a hang. A hard cap
+       still bounds a child that trickles progress forever. */
+    let started = std::time::Instant::now();
+    let hard_deadline = started + std::time::Duration::from_secs(3600);
+    let mut deadline = started + limits.timeout;
+    let mut last_pct: Option<u32> = None;
+    let mut last_staging_size: u64 = 0;
     let mut last_scan = std::time::Instant::now()
         - std::time::Duration::from_millis(250);
     let status = loop {
         while let Ok(pct) = rx.try_recv() {
+            if last_pct.map(|prev| pct > prev).unwrap_or(true) {
+                last_pct = Some(pct);
+                deadline = (std::time::Instant::now() + limits.timeout)
+                    .min(hard_deadline);
+            }
             on_progress(pct);
         }
         match child.try_wait() {
@@ -316,6 +339,11 @@ pub(crate) fn run_seven_extract(
                     // later entry cannot write through one.
                     purge_staging_links(dest);
                     let (size, _saw_link) = staging_scan(dest, limits.output_cap);
+                    if size > last_staging_size {
+                        last_staging_size = size;
+                        deadline = (std::time::Instant::now() + limits.timeout)
+                            .min(hard_deadline);
+                    }
                     if size > limits.output_cap {
                         kill_child(&mut child, child_pid);
                         return Err(SevenFail::fatal(

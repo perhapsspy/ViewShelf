@@ -107,6 +107,30 @@ pub(crate) fn pages_json(images: Vec<PageImage>, cache_root: &Path, cancelled: &
     )
 }
 
+/// Streaming page list for loose photo/folder books: entry
+/// carries the source path, path stays null, and get_pages
+/// materializes each page on demand (RAW preview extraction,
+/// HEIF shell render, display downscale into the local cache).
+/// Opening a DCIM/100NC_ZR folder therefore reads only the
+/// directory, however many 24Mpx photos it holds — the old
+/// pages_json path extracted every RAW preview sequentially
+/// before the first page could show.
+pub(crate) fn pages_json_streaming(images: Vec<PageImage>) -> Value {
+    Value::Array(
+        images
+            .into_iter()
+            .map(|img| json!({
+                "name": img.name,
+                "entry": img.path.to_string_lossy(),
+                "size": 0,
+                "path": null,
+                "source": img.path.to_string_lossy(),
+                "raw": is_raw_name(&img.name),
+            }))
+            .collect(),
+    )
+}
+
 pub(crate) fn with_metadata(mut value: Value, metadata: &Option<Metadata>) -> Value {
     if let Some(meta) = metadata {
         value["metadata"] = json!(meta);
@@ -439,15 +463,22 @@ pub fn open_book(
     // have no RAW to trigger culling mode, and the rating bar
     // was missing for exactly those folders.
     let has_raw = images.iter().any(|img| is_raw_name(&img.name));
-    let jpeg_only = !images.is_empty() && images.iter().all(|img| {
-        matches!(ext_of(&img.name).as_str(), ".jpg" | ".jpeg" | ".jfif")
+    let camera_only = !images.is_empty() && images.iter().all(|img| {
+        is_camera_pair_image_name(&img.name)
     });
-    let photo_book = has_raw || jpeg_only;
+    let photo_book = has_raw || camera_only;
+    // Photo folders stream (see pages_json_streaming): a camera
+    // card folder must open from its directory listing alone.
+    let (pages, streaming) = if photo_book {
+        (pages_json_streaming(images), true)
+    } else {
+        (pages_json(images, cache_root, cancelled), false)
+    };
     Ok(with_metadata(
         json!({
             "item": out_item,
-            "pages": pages_json(images, cache_root, cancelled),
-            "streaming": false,
+            "pages": pages,
+            "streaming": streaming,
             "photoBook": photo_book,
             "rawPluginInstalled": plugin_available("raw"),
         }),
@@ -482,7 +513,9 @@ pub(crate) fn open_photo_book(
             json!({
                 "name": img.name,
                 "entry": img.path.to_string_lossy(),
-                "size": fs::metadata(fs_path(&img.path)).map(|m| m.len()).unwrap_or(0),
+                // No per-page stat: a full card folder would pay
+                // thousands of metadata reads just to open.
+                "size": 0,
                 "path": null,
                 "source": img.path.to_string_lossy(),
                 "raw": is_raw_name(&img.name),
@@ -1080,7 +1113,8 @@ pub fn resolve_target(
                 json!({
                     "type": "book",
                     "item": item,
-                    "pages": pages_json(images, cache_root, cancelled),
+                    "pages": pages_json_streaming(images),
+                    "streaming": true,
                     "siblings": [item],
                     "index": 0,
                     "parentPath": parent.parent().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default(),

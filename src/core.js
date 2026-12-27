@@ -468,6 +468,272 @@ function gammaTableValues(gammaPercent) {
   return values.join(' ');
 }
 
+/* ---------- LUT preview (.cube + procedural presets) ----------
+   Pure logic: parse .cube text (1D, 3D, or 1D shaper + 3D),
+   generate the built-in preset LUTs from color transforms (no
+   bundled files, no trademarked film-stock names), and apply a
+   LUT to one RGB triple on the CPU (tests + oversize resampling;
+   the viewer itself renders through a WebGL shader in lut.js).
+   Preview only: nothing here ever writes back to an image file.
+   3D data order follows the .cube spec: red fastest, then green,
+   then blue — index ((b*size)+g)*size+r. */
+const LUT_MAX_3D_SIZE = 64; // 64^3 atlas is 4096x64; larger is studio/HDR gear
+const LUT_MAX_1D_SIZE = 65536;
+const lutClamp01 = (v) => Math.min(1, Math.max(0, Number(v) || 0));
+const lutLerp = (a, b, t) => a + (b - a) * t;
+
+function parseCubeLut(text) {
+  if (typeof text !== 'string' || !text.trim()) {
+    throw new Error('LUT_PARSE: empty');
+  }
+  if (text.length > 32 * 1024 * 1024) throw new Error('LUT_TOO_LARGE: text');
+  let title = '';
+  let size1 = 0;
+  let size3 = 0;
+  let domainMin = [0, 0, 0];
+  let domainMax = [1, 1, 1];
+  const nums = []; // flat data rows, 3 numbers each
+  const parseNums = (rest, count) => {
+    const parts = rest.trim().split(/\s+/).slice(0, count).map(Number);
+    if (parts.length < count || parts.some((v) => !Number.isFinite(v))) {
+      throw new Error('LUT_PARSE: bad keyword values');
+    }
+    return parts;
+  };
+  for (const rawLine of text.split(/\r?\n/)) {
+    const line = rawLine.trim();
+    if (!line || line.startsWith('#')) continue;
+    const kw = line.match(/^([A-Za-z_][A-Za-z0-9_]*)\b\s*(.*)$/);
+    if (kw) {
+      const key = kw[1].toUpperCase();
+      const rest = kw[2].replace(/#.*$/, '');
+      if (key === 'TITLE') {
+        const m = kw[2].match(/"([^"]*)"/);
+        title = m ? m[1].trim().slice(0, 120) : rest.trim().slice(0, 120);
+      } else if (key === 'LUT_1D_SIZE') {
+        size1 = Math.round(parseNums(rest, 1)[0]);
+      } else if (key === 'LUT_3D_SIZE') {
+        size3 = Math.round(parseNums(rest, 1)[0]);
+      } else if (key === 'DOMAIN_MIN') {
+        domainMin = parseNums(rest, 3);
+      } else if (key === 'DOMAIN_MAX') {
+        domainMax = parseNums(rest, 3);
+      } else if (key === 'LUT_1D_INPUT_RANGE' || key === 'LUT_3D_INPUT_RANGE') {
+        const [lo, hi] = parseNums(rest, 2);
+        domainMin = [lo, lo, lo];
+        domainMax = [hi, hi, hi];
+      }
+      // Unknown keywords are ignored (forward compatibility).
+      continue;
+    }
+    const row = parseNums(line.replace(/#.*$/, ''), 3);
+    nums.push(row[0], row[1], row[2]);
+    if (nums.length > (LUT_MAX_3D_SIZE ** 3 + LUT_MAX_1D_SIZE) * 3) {
+      throw new Error('LUT_TOO_LARGE: data');
+    }
+  }
+  if (size1 && (size1 < 2 || size1 > LUT_MAX_1D_SIZE)) {
+    throw new Error('LUT_TOO_LARGE: 1d size');
+  }
+  if (size3 && (size3 < 2 || size3 > LUT_MAX_3D_SIZE)) {
+    throw new Error('LUT_TOO_LARGE: 3d size');
+  }
+  if (!size1 && !size3) throw new Error('LUT_PARSE: no LUT size');
+  if (domainMax.some((v, i) => !(v > domainMin[i]))) {
+    throw new Error('LUT_PARSE: bad domain');
+  }
+  const expected = (size1 || 0) + (size3 ? size3 ** 3 : 0);
+  if (nums.length !== expected * 3) {
+    throw new Error(`LUT_PARSE: expected ${expected} rows, got ${nums.length / 3}`);
+  }
+  const all = Float32Array.from(nums);
+  if (!size3) {
+    return { type: '1d', size: size1, data: all, shaper: null, domainMin, domainMax, title };
+  }
+  // With both sizes present the 1D shaper rows come first.
+  const shaper = size1
+    ? { size: size1, data: all.slice(0, size1 * 3) } : null;
+  return {
+    type: '3d', size: size3, data: all.slice(size1 * 3),
+    shaper, domainMin, domainMax, title,
+  };
+}
+
+function lutSample1d(data, size, rgb) {
+  return rgb.map((v, ch) => {
+    const x = lutClamp01(v) * (size - 1);
+    const i = Math.min(size - 2, Math.floor(x));
+    const f = x - i;
+    return lutLerp(data[i * 3 + ch], data[(i + 1) * 3 + ch], f);
+  });
+}
+function lutSample3d(data, size, rgb) {
+  const pos = rgb.map((v) => lutClamp01(v) * (size - 1));
+  const lo = pos.map((v) => Math.min(size - 2, Math.floor(v)));
+  const frac = pos.map((v, i) => v - lo[i]);
+  const at = (r, g, b, ch) => data[(((b * size) + g) * size + r) * 3 + ch];
+  const out = [0, 0, 0];
+  for (let ch = 0; ch < 3; ch += 1) {
+    const c00 = lutLerp(at(lo[0], lo[1], lo[2], ch), at(lo[0] + 1, lo[1], lo[2], ch), frac[0]);
+    const c10 = lutLerp(at(lo[0], lo[1] + 1, lo[2], ch), at(lo[0] + 1, lo[1] + 1, lo[2], ch), frac[0]);
+    const c01 = lutLerp(at(lo[0], lo[1], lo[2] + 1, ch), at(lo[0] + 1, lo[1], lo[2] + 1, ch), frac[0]);
+    const c11 = lutLerp(at(lo[0], lo[1] + 1, lo[2] + 1, ch), at(lo[0] + 1, lo[1] + 1, lo[2] + 1, ch), frac[0]);
+    out[ch] = lutLerp(lutLerp(c00, c10, frac[1]), lutLerp(c01, c11, frac[1]), frac[2]);
+  }
+  return out;
+}
+/* Apply a parsed LUT to [r,g,b] (0..1), blended by strength 0..1.
+   Domain normalization first, then the 1D shaper (if any), then
+   the 3D table. Output is clamped for display. */
+function applyLutRgb(lut, rgb, strength = 1) {
+  const src = [0, 1, 2].map((i) => lutClamp01(rgb && rgb[i]));
+  if (!lut || !lut.data) return src;
+  const norm = src.map((v, i) => lutClamp01(
+    (v - lut.domainMin[i]) / (lut.domainMax[i] - lut.domainMin[i])));
+  let graded;
+  if (lut.type === '1d') {
+    graded = lutSample1d(lut.data, lut.size, norm);
+  } else {
+    const shaped = lut.shaper
+      ? lutSample1d(lut.shaper.data, lut.shaper.size, norm) : norm;
+    graded = lutSample3d(lut.data, lut.size, shaped);
+  }
+  const t = lutClamp01(strength);
+  return src.map((v, i) => lutClamp01(lutLerp(v, graded[i], t)));
+}
+
+/* Built-in presets: small color transforms baked into a 33^3
+   table at runtime. Generic names only — "film" here means the
+   broad negative/slide-film look (soft highlight roll-off, lifted
+   blacks, muted or vivid saturation), not any maker's stock. */
+const lutLuma = ([r, g, b]) => 0.2126 * r + 0.7152 * g + 0.0722 * b;
+const lutSaturate = (rgb, amount) => {
+  const l = lutLuma(rgb);
+  return rgb.map((v) => l + (v - l) * amount);
+};
+const lutSCurve = (rgb, strength) => rgb.map((v) => {
+  const x = lutClamp01(v);
+  return lutLerp(x, x * x * (3 - 2 * x), strength);
+});
+const lutLiftGain = (rgb, lift, gain) => rgb.map((v) => lift + v * (gain - lift));
+const lutGains = (rgb, gains) => rgb.map((v, i) => v * gains[i]);
+const lutSplitTone = (rgb, shadow, highlight, amount) => {
+  const l = lutClamp01(lutLuma(rgb));
+  const sw = (1 - l) * (1 - l) * amount;
+  const hw = l * l * amount;
+  return rgb.map((v, i) => v + (shadow[i] - 0.5) * sw + (highlight[i] - 0.5) * hw);
+};
+const lutSepia = (rgb, amount) => {
+  const [r, g, b] = rgb;
+  const sepia = [
+    0.393 * r + 0.769 * g + 0.189 * b,
+    0.349 * r + 0.686 * g + 0.168 * b,
+    0.272 * r + 0.534 * g + 0.131 * b,
+  ];
+  return rgb.map((v, i) => lutLerp(v, sepia[i], amount));
+};
+const LUT_PRESET_TRANSFORMS = {
+  // Film family: soft negative, vivid slide, faded print.
+  'film-soft': (rgb) => lutSplitTone(
+    lutLiftGain(lutSCurve(lutSaturate(rgb, 0.92), 0.18), 0.03, 0.98),
+    [0.42, 0.5, 0.48], [0.56, 0.52, 0.44], 0.22),
+  'film-vivid': (rgb) => lutGains(
+    lutLiftGain(lutSCurve(lutSaturate(rgb, 1.3), 0.34), 0.004, 1.0),
+    [1.03, 1.02, 0.97]),
+  'film-faded': (rgb) => lutSplitTone(
+    lutLiftGain(lutSCurve(lutSaturate(rgb, 0.72), -0.14), 0.09, 0.92),
+    [0.48, 0.5, 0.44], [0.57, 0.52, 0.42], 0.26),
+  // Cinema family: teal shadows / warm highlights, cool noir.
+  'cinema-teal-orange': (rgb) => lutSplitTone(
+    lutLiftGain(lutSCurve(lutSaturate(rgb, 1.12), 0.3), 0.01, 0.99),
+    [0.1, 0.45, 0.55], [0.95, 0.62, 0.35], 0.34),
+  'cinema-noir': (rgb) => lutSplitTone(
+    lutLiftGain(lutSCurve(lutSaturate(rgb, 0.24), 0.46), 0.0, 1.02),
+    [0.36, 0.44, 0.58], [0.52, 0.52, 0.5], 0.2),
+  vintage: (rgb) => lutLiftGain(
+    lutSCurve(lutSepia(lutSaturate(rgb, 0.82), 0.42), -0.05), 0.07, 0.94),
+  mono: (rgb) => {
+    const l = lutLuma(rgb);
+    return lutSCurve([l, l, l], 0.22);
+  },
+  'mono-soft': (rgb) => {
+    const l = lutLuma(rgb);
+    return lutLiftGain(lutSCurve([l, l, l], -0.1), 0.06, 0.96);
+  },
+  warm: (rgb) => lutGains(lutSaturate(rgb, 1.06), [1.08, 1.01, 0.9])
+    .map((v, i) => v + [0.015, 0.004, -0.012][i]),
+  cool: (rgb) => lutGains(lutSaturate(rgb, 1.04), [0.9, 0.99, 1.09])
+    .map((v, i) => v + [-0.012, 0.002, 0.016][i]),
+  'contrast-high': (rgb) => lutSCurve(lutSaturate(rgb, 1.1), 0.56),
+  'contrast-low': (rgb) => lutLiftGain(
+    lutSCurve(lutSaturate(rgb, 0.85), -0.24), 0.08, 0.92),
+};
+const LUT_PRESET_IDS = Object.keys(LUT_PRESET_TRANSFORMS);
+function lutPresetData(id, size = 33) {
+  const transform = LUT_PRESET_TRANSFORMS[id];
+  if (!transform) throw new Error(`LUT_PARSE: unknown preset ${id}`);
+  const n = Math.min(64, Math.max(2, Math.round(size) || 33));
+  const data = new Float32Array(n * n * n * 3);
+  let i = 0;
+  for (let b = 0; b < n; b += 1) {
+    for (let g = 0; g < n; g += 1) {
+      for (let r = 0; r < n; r += 1) {
+        const out = transform([r / (n - 1), g / (n - 1), b / (n - 1)]);
+        data[i] = lutClamp01(out[0]);
+        data[i + 1] = lutClamp01(out[1]);
+        data[i + 2] = lutClamp01(out[2]);
+        i += 3;
+      }
+    }
+  }
+  return {
+    type: '3d', size: n, data, shaper: null,
+    domainMin: [0, 0, 0], domainMax: [1, 1, 1], title: id,
+  };
+}
+/* Display label for a user .cube path: basename without extension. */
+function lutFileName(path) {
+  const base = String(path || '').split(/[\\/]+/).filter(Boolean).pop() || '';
+  return base.replace(/\.cube$/i, '') || base;
+}
+/* Sanitize the persisted LUT state (settings payloads are
+   user-editable files): known preset ids only, user files capped
+   and deduped (Windows paths compare case-insensitively), a
+   selected file stays in the list so it survives restart. */
+function normalizeLutState(s = {}) {
+  const files = [];
+  const seen = new Set();
+  const addFile = (p) => {
+    if (typeof p !== 'string' || !p || p.length > 4096) return;
+    const key = p.toLowerCase();
+    if (seen.has(key) || files.length >= 32) return;
+    seen.add(key);
+    files.push(p);
+  };
+  if (Array.isArray(s.lutUserFiles)) s.lutUserFiles.forEach(addFile);
+  let selected = typeof s.lutSelected === 'string' ? s.lutSelected : '';
+  if (selected.startsWith('preset:')) {
+    if (!LUT_PRESET_IDS.includes(selected.slice(7))) selected = '';
+  } else if (selected.startsWith('file:')) {
+    const path = selected.slice(5);
+    if (!path || path.length > 4096) selected = '';
+    else if (!seen.has(path.toLowerCase())) {
+      files.unshift(path);
+      if (files.length > 32) files.length = 32;
+    }
+  } else {
+    selected = '';
+  }
+  const strengthRaw = Number(s.lutStrength);
+  return {
+    lutEnabled: !!s.lutEnabled && !!selected,
+    lutSelected: selected,
+    lutStrength: Number.isFinite(strengthRaw)
+      ? Math.min(100, Math.max(0, Math.round(strengthRaw))) : 100,
+    lutUserFiles: files,
+  };
+}
+
 /* Margin-trim analysis on raw RGBA pixels (downscaled copy).
    A row/column counts as margin when (almost) every pixel is near-white
    or near-black; strength 0..100 widens the tolerance and the speckle
@@ -1065,6 +1331,8 @@ const ComicCore = {
   BOOK_OVERRIDE_GROUPS, BOOK_OVERRIDE_KEYS, resolveBookSettings,
   bookOverrideGroupsActive, withoutBookOverrideGroup,
   imageFilterCss, gammaTableValues, trimBounds,
+  parseCubeLut, applyLutRgb, lutPresetData, LUT_PRESET_IDS,
+  lutFileName, normalizeLutState,
   turnDeltaForSide, boundaryAction, escapeAction, selectionRangeIds,
   DELETABLE_KINDS, isDeletableKind, isRenamableKind, deleteDisplayName, deleteConfirmModel,
   splitFileName, validateFileName, unifyTagFormat,

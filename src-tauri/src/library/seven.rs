@@ -131,44 +131,92 @@ pub(crate) fn register_child(pid: u32) {
    children; past the Job Object limit, assignment silently
    failed and children ran unjailed. Every list/extract run now
    holds one of MAX_SEVEN_CHILDREN permits for its whole life,
-   acquired cancellably so queued cover work yields. */
+   acquired cancellably so queued cover work yields.
+
+   Priority: background work (covers, page thumbnails — the
+   `low_priority` extraction flag) may never take the last slot,
+   and never takes a freed slot while a user action is queued.
+   On a slow removable drive four cover extractions otherwise
+   held every slot and the page the user just clicked queued
+   behind them with no priority at all (condvar wakeup order is
+   arbitrary, so background could also win repeatedly). */
 pub(crate) const MAX_SEVEN_CHILDREN: usize = 4;
+/// Slots background 7z work must always leave for the user.
+pub(crate) const SEVEN_USER_RESERVE: usize = 1;
+
+#[derive(Default)]
+pub(crate) struct SevenGateState {
+    pub(crate) active: usize,
+    pub(crate) waiting_user: usize,
+}
+
+impl SevenGateState {
+    pub(crate) fn admissible(&self, background: bool) -> bool {
+        if background {
+            self.waiting_user == 0
+                && self.active + SEVEN_USER_RESERVE < MAX_SEVEN_CHILDREN
+        } else {
+            self.active < MAX_SEVEN_CHILDREN
+        }
+    }
+}
 
 pub(crate) struct SevenPermit;
 
-pub(crate) fn acquire_seven_permit(cancelled: &dyn Fn() -> bool) -> Option<SevenPermit> {
+pub(crate) fn acquire_seven_permit(
+    cancelled: &dyn Fn() -> bool,
+    background: bool,
+) -> Option<SevenPermit> {
     let (lock, cond) = seven_gate();
-    let mut active = lock.lock().unwrap_or_else(|e| e.into_inner());
-    loop {
+    let mut state = lock.lock().unwrap_or_else(|e| e.into_inner());
+    if cancelled() {
+        return None;
+    }
+    if state.admissible(background) {
+        state.active += 1;
+        return Some(SevenPermit);
+    }
+    if !background {
+        state.waiting_user += 1;
+    }
+    let result = loop {
         if cancelled() {
-            if *active < MAX_SEVEN_CHILDREN {
-                cond.notify_one(); // pass a designated wakeup on
-            }
-            return None;
+            break None;
         }
-        if *active < MAX_SEVEN_CHILDREN {
-            *active += 1;
-            return Some(SevenPermit);
+        if state.admissible(background) {
+            state.active += 1;
+            break Some(SevenPermit);
         }
         let (guard, _) = cond
-            .wait_timeout(active, std::time::Duration::from_millis(80))
+            .wait_timeout(state, std::time::Duration::from_millis(80))
             .unwrap_or_else(|e| e.into_inner());
-        active = guard;
+        state = guard;
+    };
+    if !background {
+        state.waiting_user = state.waiting_user.saturating_sub(1);
+        if result.is_none() {
+            // A queued user action leaving may unblock background.
+            cond.notify_all();
+        }
     }
+    result
 }
 
 impl Drop for SevenPermit {
     fn drop(&mut self) {
         let (lock, cond) = seven_gate();
-        let mut active = lock.lock().unwrap_or_else(|e| e.into_inner());
-        *active = active.saturating_sub(1);
-        cond.notify_one();
+        let mut state = lock.lock().unwrap_or_else(|e| e.into_inner());
+        state.active = state.active.saturating_sub(1);
+        // notify_all: the next admissible waiter depends on the
+        // priority mix; waking one background waiter must not
+        // consume the wakeup a queued user action needed.
+        cond.notify_all();
     }
 }
 
-fn seven_gate() -> &'static (Mutex<usize>, Condvar) {
-    static GATE: OnceLock<(Mutex<usize>, Condvar)> = OnceLock::new();
-    GATE.get_or_init(|| (Mutex::new(0), Condvar::new()))
+fn seven_gate() -> &'static (Mutex<SevenGateState>, Condvar) {
+    static GATE: OnceLock<(Mutex<SevenGateState>, Condvar)> = OnceLock::new();
+    GATE.get_or_init(|| (Mutex::new(SevenGateState::default()), Condvar::new()))
 }
 
 pub(crate) fn unregister_child(pid: u32) {
@@ -191,10 +239,35 @@ pub fn kill_all_children() {
 
 /* ---------------- embedded 7-Zip ---------------- */
 
+// Deflate-compressed by build.rs (~1.1MB embedded instead of
+// ~2.5MB raw); decompressed only when unpacking to temp, and the
+// unpacked files are still verified against the SHA-256 of the
+// decompressed originals below.
 #[cfg(windows)]
-pub(crate) const SEVEN_EXE: &[u8] = include_bytes!("../../../vendor/7z.exe");
+pub(crate) const SEVEN_EXE_DEFLATE: &[u8] =
+    include_bytes!(concat!(env!("OUT_DIR"), "/7z.exe.deflate"));
 #[cfg(windows)]
-pub(crate) const SEVEN_DLL: &[u8] = include_bytes!("../../../vendor/7z.dll");
+pub(crate) const SEVEN_DLL_DEFLATE: &[u8] =
+    include_bytes!(concat!(env!("OUT_DIR"), "/7z.dll.deflate"));
+
+/// Inflate one embedded 7-Zip binary. The cap keeps a corrupt
+/// embedded blob from expanding without bound; the real binaries
+/// are well under it, and the caller hash-verifies the result.
+/// (Not Windows-gated so the round-trip test runs on Linux too.)
+#[cfg_attr(not(windows), allow(dead_code))]
+pub(crate) fn seven_inflate(deflated: &[u8]) -> Result<Vec<u8>, String> {
+    use std::io::Read as _;
+    const MAX_SEVEN_LEN: u64 = 64 * 1024 * 1024;
+    let mut out = Vec::new();
+    flate2::read::DeflateDecoder::new(deflated)
+        .take(MAX_SEVEN_LEN + 1)
+        .read_to_end(&mut out)
+        .map_err(|_| "seven inflate failed".to_string())?;
+    if out.len() as u64 > MAX_SEVEN_LEN {
+        return Err("seven inflate failed".to_string());
+    }
+    Ok(out)
+}
 
 /// SHA-256 of a byte slice (embedded-binary verification).
 #[cfg(windows)]
@@ -249,21 +322,31 @@ pub(crate) fn seven_bin() -> Result<PathBuf, String> {
     #[cfg(windows)]
     {
         static BIN: OnceLock<Mutex<Option<PathBuf>>> = OnceLock::new();
-        static HASHES: OnceLock<([u8; 32], [u8; 32], String)> = OnceLock::new();
-        let (exe_hash, dll_hash, dir_tag) = HASHES.get_or_init(|| {
-            let exe_hash = sha256_of(SEVEN_EXE);
-            let dll_hash = sha256_of(SEVEN_DLL);
-            let tag: String = exe_hash[..8]
-                .iter()
-                .chain(dll_hash[..8].iter())
-                .map(|b| format!("{b:02x}"))
-                .collect();
-            (exe_hash, dll_hash, tag)
-        });
+        // (exe len, exe hash, dll len, dll hash, dir tag) of the
+        // decompressed originals; the decompressed bytes themselves
+        // are dropped here and re-inflated only when unpacking, so
+        // nothing extra stays resident.
+        static META: OnceLock<Result<(usize, [u8; 32], usize, [u8; 32], String), String>> =
+            OnceLock::new();
+        let (exe_len, exe_hash, dll_len, dll_hash, dir_tag) = META
+            .get_or_init(|| {
+                let exe = seven_inflate(SEVEN_EXE_DEFLATE)?;
+                let dll = seven_inflate(SEVEN_DLL_DEFLATE)?;
+                let exe_hash = sha256_of(&exe);
+                let dll_hash = sha256_of(&dll);
+                let tag: String = exe_hash[..8]
+                    .iter()
+                    .chain(dll_hash[..8].iter())
+                    .map(|b| format!("{b:02x}"))
+                    .collect();
+                Ok((exe.len(), exe_hash, dll.len(), dll_hash, tag))
+            })
+            .as_ref()
+            .map_err(|e| e.clone())?;
         let valid_pair = |bin: &Path| {
             !is_link(bin.parent().unwrap_or(bin))
-                && seven_file_valid(bin, SEVEN_EXE.len(), exe_hash)
-                && seven_file_valid(&bin.with_file_name("7z.dll"), SEVEN_DLL.len(), dll_hash)
+                && seven_file_valid(bin, *exe_len, exe_hash)
+                && seven_file_valid(&bin.with_file_name("7z.dll"), *dll_len, dll_hash)
         };
         let cache = BIN.get_or_init(|| Mutex::new(None));
         let mut guard = cache.lock().unwrap_or_else(|e| e.into_inner());
@@ -282,12 +365,17 @@ pub(crate) fn seven_bin() -> Result<PathBuf, String> {
                 return Err("seven dir is a link".to_string());
             }
             // DLL first: a usable exe must never appear without it.
-            for (name, bytes, hash) in
-                [("7z.dll", SEVEN_DLL, dll_hash), ("7z.exe", SEVEN_EXE, exe_hash)]
-            {
+            for (name, deflated, len, hash) in [
+                ("7z.dll", SEVEN_DLL_DEFLATE, *dll_len, dll_hash),
+                ("7z.exe", SEVEN_EXE_DEFLATE, *exe_len, exe_hash),
+            ] {
                 let target = dir.join(name);
-                if seven_file_valid(&target, bytes.len(), hash) {
+                if seven_file_valid(&target, len, hash) {
                     continue;
+                }
+                let bytes = seven_inflate(deflated)?;
+                if bytes.len() != len || &sha256_of(&bytes) != hash {
+                    return Err("seven inflate verify failed".to_string());
                 }
                 // Write via a unique temp name + rename so concurrent
                 // instances never see a half-written binary. A planted
@@ -309,14 +397,14 @@ pub(crate) fn seven_bin() -> Result<PathBuf, String> {
                         .create_new(true)
                         .open(&tmp)
                         .map_err(|e| e.to_string())?;
-                    f.write_all(bytes).map_err(|e| e.to_string())?;
+                    f.write_all(&bytes).map_err(|e| e.to_string())?;
                 }
                 if is_link(&target) {
                     let _ = fs::remove_file(&target);
                 }
                 match fs::rename(&tmp, &target) {
                     Ok(()) => {}
-                    Err(_) if seven_file_valid(&target, bytes.len(), hash) => {
+                    Err(_) if seven_file_valid(&target, len, hash) => {
                         let _ = fs::remove_file(&tmp);
                     }
                     Err(_) => {
@@ -327,7 +415,7 @@ pub(crate) fn seven_bin() -> Result<PathBuf, String> {
                         fs::rename(&tmp, &target).map_err(|e| e.to_string())?;
                     }
                 }
-                if !seven_file_valid(&target, bytes.len(), hash) {
+                if !seven_file_valid(&target, len, hash) {
                     return Err("seven unpack verify failed".to_string());
                 }
             }
@@ -364,4 +452,22 @@ pub(crate) fn seven_command() -> Result<Command, String> {
         cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
     }
     Ok(cmd)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::seven_inflate;
+    use std::io::Write as _;
+
+    #[test]
+    fn seven_inflate_round_trip() {
+        let raw: Vec<u8> = (0..200_000u32).map(|i| (i % 251) as u8).collect();
+        let mut enc =
+            flate2::write::DeflateEncoder::new(Vec::new(), flate2::Compression::best());
+        enc.write_all(&raw).unwrap();
+        let deflated = enc.finish().unwrap();
+        assert!(deflated.len() < raw.len());
+        assert_eq!(seven_inflate(&deflated).unwrap(), raw);
+        assert!(seven_inflate(b"not deflate").is_err());
+    }
 }

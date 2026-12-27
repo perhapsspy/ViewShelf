@@ -34,7 +34,7 @@ Free and open source. If you find it useful, a coffee is always appreciated.
 Download `viewshelf-portable.zip` from the [latest release](https://github.com/perhapsspy/ViewShelf/releases/latest), extract `viewshelf.exe` wherever you like, and run it. The zip also contains `README.txt` (links) and copies of the manual/FAQ under `docs/`.
 
 - Right-click an archive/folder in Explorer → **ViewShelf로 열기** ("Open with ViewShelf"; the menu label stays Korean)
-- Or launch the app: **Open** button / `Ctrl+Shift+O` for a folder, `Ctrl+O` for a file, or drag & drop onto the window
+- Or launch the app: the **Open** button menu for a folder/file (`Ctrl+Shift+O`/`Ctrl+O`), or drag & drop onto the window
 - Updates: the app checks for a new version at startup (can be turned off in settings) and shows a notice bar when one exists. Downloading and replacing the exe happens only when you click, with hash verification; the previous exe is kept as `.exe.old` until the new version has started successfully, and restored if the restart fails. Replacing the exe manually works too; `viewshelf.db` next to it carries your settings over. Coming from Comic Viewer (v1.x)? Put `viewshelf.exe` in the same folder and `comic-viewer.db` is migrated automatically.
 
 > The exe is not code-signed, so SmartScreen may warn on first run — choose "More info → Run anyway". See [SmartScreen](#smartscreen-warning). Requires the Microsoft Edge WebView2 runtime (included with Windows 10/11).
@@ -49,7 +49,7 @@ Full documentation: [Manual](docs/MANUAL.md) · [FAQ](docs/FAQ.md)
 
 - Archives: ZIP, CBZ, RAR, CBR, 7z, CB7, TAR family (tar / tar.gz / tar.xz / tar.bz2 / tar.zst / cbt), including split archives (`.part1.rar`, `.001`, …) and archives nested inside archives. Password-protected archives open via a dialog.
 - Documents: EPUB (embedded cover, table of contents), TXT (CP949/UTF-8/UTF-16 encoding detection, chapter-heading splitting), DOCX/HWPX (body text). Text renders as plain text only — book scripts and external resources never run or load.
-- Images: jpg, jpeg, png, webp, gif, avif, jxl, bmp, jfif, tif, tiff (no HEIC). Hidden files and `__MACOSX` are excluded.
+- Images: jpg, jpeg, png, webp, gif, avif, jxl, bmp, jfif, tif, tiff, hif/heic/heif (HEIF via the Windows HEIF Image Extensions). Hidden files and `__MACOSX` are excluded.
 - RAW photos: CR2/CR3/NEF/ARW/DNG/ORF/RW2/PEF/RAF/SRW and similar show their embedded preview; a RAW+JPG pair counts as one photo.
 - PDF: rendered by the optional pdfium plugin.
 - A wrapper folder inside an archive is peeled transparently; multiple chapter subfolders become a chapter list. An archive holding one folder (or one nested archive) plus small info files (`info.txt`, `.nfo`, …) opens straight as the book, with the info text under "Info" in the reader's More menu.
@@ -158,7 +158,7 @@ qa/             Fixture generator and QA harnesses
 ViewShelf is released under the [MIT License](LICENSE).
 
 - **7-Zip** (`vendor/7z.exe`, `vendor/7z.dll`): by Igor Pavlov, version 26.06 (x64), from https://www.7-zip.org/. GNU LGPL plus the unRAR license restriction (parts BSD 2/3-Clause); full text in `vendor/License-7zip.txt`. The unRAR restriction means it may not be used to recreate the RAR compression algorithm (this app only extracts).
-- **LibRaw** (`libraw.dll` in the RAW plugin zip): version 0.22.3, from https://www.libraw.org/. Dual-licensed LGPL-2.1 / CDDL-1.0; ViewShelf ships it under the LGPL as a separate DLL loaded dynamically, with the license text inside the plugin zip. Source: `scripts/fetch_libraw.py` downloads the pinned, SHA-256-verified tarball and `scripts/build_libraw.py` builds it.
+- **LibRaw** (`libraw.dll` in the RAW plugin zip): 202611 snapshot (0.23.0-Snapshot202611, commit `42f89c165763272a5482a254c446337f8048e0df`), from https://github.com/LibRaw/LibRaw (snapshot notes: https://www.libraw.org/node/2882). The snapshot is pinned instead of stable 0.22.3 because only it decodes Nikon HE/HE* NEF and supports the Nikon ZR. Dual-licensed LGPL-2.1 / CDDL-1.0; ViewShelf ships it under the LGPL as a separate DLL loaded dynamically, with the license text inside the plugin zip. Source: `scripts/fetch_libraw.py` downloads the pinned commit archive (SHA-256 verified) and `scripts/build_libraw.py` builds it.
   - `7z.exe` SHA256: `dc0493429fe28136fcb177a0e77c9875cbb3b0bff5f2f8eeba4df302e98cef76`
   - `7z.dll` SHA256: `500db9eb17f3c21b729ba41dd02ecfe1823da05028c7e4ba129084cc74cc364e`
 - Tauri and Rust crates: each package's own license; the full list is embedded in the app's settings "About" section.

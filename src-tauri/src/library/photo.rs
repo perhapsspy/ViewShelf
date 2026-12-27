@@ -741,13 +741,15 @@ pub fn photo_exif(path: &Path) -> Option<ExifInfo> {
     }
 }
 
-/* ---------------- RAW+JPEG pairing ---------------- */
+/* ---------------- RAW+JPEG/HEIF pairing ---------------- */
 
-/// The JPEG sibling of a RAW file (same stem), when present.
+/// The rendered sibling of a RAW file (same stem), when present:
+/// JPEG first (directly decodable), then the HEIF companion
+/// RAW+HEIF bodies write (Nikon Z: DSC_0001.NEF + DSC_0001.HIF).
 pub fn paired_jpeg(raw: &Path) -> Option<PathBuf> {
     let stem = raw.file_stem()?.to_string_lossy().into_owned();
     let parent = raw.parent()?;
-    for ext in ["jpg", "jpeg", "JPG", "JPEG", "Jpg", "Jpeg"] {
+    for ext in ["jpg", "jpeg", "JPG", "JPEG", "Jpg", "Jpeg", "hif", "HIF", "heic", "HEIC", "heif", "HEIF"] {
         let candidate = parent.join(format!("{stem}.{ext}"));
         if candidate != raw && fs::metadata(fs_path(&candidate)).map(|m| m.is_file()).unwrap_or(false) {
             return Some(candidate);
@@ -757,7 +759,7 @@ pub fn paired_jpeg(raw: &Path) -> Option<PathBuf> {
     let mut found = None;
     for_each_dir_entry_capped(parent, 20_000, &|| false, &mut |name, path, _e| {
         let lower = name.to_lowercase();
-        if (lower.ends_with(".jpg") || lower.ends_with(".jpeg"))
+        if is_camera_pair_image_name(&lower)
             && lower.rsplit('.').nth(1).map(|s| s == stem.to_lowercase()).unwrap_or(false)
         {
             found = Some(path);
@@ -768,7 +770,7 @@ pub fn paired_jpeg(raw: &Path) -> Option<PathBuf> {
     found
 }
 
-/// True when this JPEG is the paired sibling of a RAW file in the
+/// True when this JPEG/HEIF is the paired sibling of a RAW file in the
 /// same folder (the pair shows as one photo item).
 pub fn jpeg_has_raw_pair(jpeg: &Path) -> bool {
     let Some(stem) = jpeg.file_stem().map(|s| s.to_string_lossy().into_owned()) else {

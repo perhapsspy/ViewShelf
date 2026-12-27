@@ -1,11 +1,14 @@
 [package]
 name = "viewshelf"
-version = "2.9.1"
+version = "2.9.2"
 description = "ViewShelf — portable viewer for image collections (archives and folders)"
 edition = "2021"
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
+# build.rs deflate-compresses the embedded 7z.exe/7z.dll (see
+# build.rs); same crate as the runtime ZIP-entry decoder.
+flate2 = "1"
 
 [dependencies]
 tauri = { version = "2", features = ["protocol-asset"] }
@@ -22,7 +25,12 @@ chacha20poly1305 = "0.10"
 getrandom = "0.3"
 sha2 = "0.10"
 base64 = "0.22"
-ureq = { version = "3", default-features = false, features = ["rustls"] }
+# native-tls-no-default = Schannel on Windows (the shipped
+# target): OS TLS stack + OS root store instead of bundling
+# rustls/aws-lc-rs/webpki-roots (~2.3MB of exe) for the fixed-URL
+# plugin/update downloads. On Linux dev builds this links the
+# system OpenSSL instead.
+ureq = { version = "3", default-features = false, features = ["native-tls-no-default"] }
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61", features = ["Win32_Security_Cryptography", "Win32_System_Memory", "Win32_Foundation", "Win32_UI_Shell", "Win32_Storage_FileSystem", "Win32_System_WindowsProgramming", "Win32_System_LibraryLoader"] }
@@ -33,9 +41,9 @@ codegen-units = 1
 strip = true
 # opt-level 3 kept over "s"/"z": the hot paths are image decode /
 # downscale, inflate and SQLite, where size-optimized codegen costs
-# real latency for a modest saving on a ~18MB exe (2.5MB of which is
-# the embedded 7z.exe/7z.dll). Revisit only with an A/B size+speed
-# measurement on the Windows build.
+# real latency. Revisit only with an A/B size+speed measurement on
+# the Windows build. (Exe ~18.9MB after the 7z-deflate/native-tls/
+# SQLite-omit trims; was ~23.1MB.)
 opt-level = 3
 # Explicit (already the release defaults) so a stray config.toml
 # cannot silently re-enable them.

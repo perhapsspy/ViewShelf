@@ -597,8 +597,8 @@ pub struct PluginDownloadResult {
 }
 
 fn http_download(url: &str, dest: &Path, max_bytes: u64) -> Result<(), String> {
-    // Native HTTPS (ureq + rustls): no subprocess, so no console
-    // window can flash on Windows. Fixed URL from the caller,
+    // Native HTTPS (ureq + OS TLS: Schannel on Windows): no
+    // subprocess, so no console window can flash on Windows. Fixed URL from the caller,
     // HTTPS only (redirects included), hard size + time caps.
     // A 404 means the release asset does not exist yet; report
     // that distinctly so the UI can say so instead of blaming

@@ -200,7 +200,7 @@ pub(crate) fn sniff_displayable_mime(bytes: &[u8]) -> Option<&'static str> {
     } else if bytes.starts_with(b"GIF8") {
         Some("image/gif")
     } else if &bytes[4..8] == b"ftyp"
-        && matches!(&bytes[8..12], b"avif" | b"avis" | b"mif1" | b"mif2" | b"msf1")
+        && matches!(&bytes[8..12], b"avif" | b"avis")
     {
         Some("image/avif")
     } else if bytes.starts_with(b"BM") {
@@ -243,6 +243,7 @@ pub(crate) fn thumb_data_url(bytes: &[u8]) -> String {
 fn log_ext(path: &Path) -> &'static str {
     const KNOWN: &[&str] = &[
         ".jpg", ".jpeg", ".png", ".webp", ".gif", ".avif", ".jxl", ".bmp", ".jfif",
+        ".hif", ".heic", ".heif",
         ".tif", ".tiff", ".zip", ".cbz", ".rar", ".cbr", ".7z", ".cb7", ".tar",
         ".cbt", ".tgz", ".txz", ".tbz2", ".tzst", ".epub", ".txt", ".docx", ".hwpx", ".pdf", ".cr2", ".cr3", ".nef", ".arw", ".dng", ".orf", ".rw2", ".pef", ".raf", ".srw",
     ];
@@ -366,6 +367,34 @@ fn fallback_token(original: &Path) -> &'static str {
     }
 }
 
+/// Decode one image for a background thumbnail: charged against
+/// the shared pixel budget (see pages::acquire_thumb_decode_budget)
+/// so concurrent high-resolution decodes cannot thrash slow
+/// media. HEIF (.HIF/.heic) has no decoder here or in WebView2:
+/// the Windows shell thumbnail provider renders it to JPEG
+/// when the HEIF extensions are installed.
+pub(crate) fn decode_for_thumbnail(
+    original: &Path,
+) -> Result<image::DynamicImage, DecodeFail> {
+    if is_heif_name(&original.to_string_lossy()) {
+        let _budget = acquire_thumb_decode_budget(24_000_000);
+        return shell_thumbnail_jpeg_sized(original, 640)
+            .and_then(|bytes| image::load_from_memory(&bytes).ok())
+            .ok_or(DecodeFail {
+                stage: "decode",
+                kind: "unsupported",
+                format: "heif",
+                width: 0,
+                height: 0,
+            });
+    }
+    let pixels = probe_image_header(original)
+        .map(|(w, h, _)| (w as u64) * (h as u64))
+        .unwrap_or(64_000_000);
+    let _budget = acquire_thumb_decode_budget(pixels);
+    decode_image_file_detailed(original)
+}
+
 /// Thumbnail bytes for an original image file: downscaled JPEG when
 /// decodable, else the original bytes when small enough to store.
 /// Every downscale failure is meta-logged (see log_thumb_failure),
@@ -375,7 +404,7 @@ pub(crate) fn thumbnail_bytes_detailed(
     max_w: u32,
     max_h: u32,
 ) -> Option<ThumbBytes> {
-    match decode_image_file_detailed(original) {
+    match decode_for_thumbnail(original) {
         Ok(img) => match thumb_jpeg_from(&img, max_w, max_h) {
             Some(bytes) => Some(ThumbBytes::Downscaled(bytes)),
             None => {
@@ -439,7 +468,7 @@ pub(crate) enum CoverThumbs {
 }
 
 pub(crate) fn make_cover_thumbs(original: &Path) -> Option<CoverThumbs> {
-    let img = match decode_image_file_detailed(original) {
+    let img = match decode_for_thumbnail(original) {
         Ok(img) => img,
         Err(fail) => {
             return decode_fail_fallback(original, fail).map(CoverThumbs::Original);
@@ -483,6 +512,61 @@ pub(crate) const MAX_ORIGINAL_DATA_URL_BYTES: u64 = 16 * 1024 * 1024;
 pub(crate) fn original_data_url(original: &Path) -> Option<String> {
     let bytes = read_file_limited(original, MAX_ORIGINAL_DATA_URL_BYTES)?;
     valid_thumb_bytes(&bytes).then(|| thumb_data_url(&bytes))
+}
+
+/// First image under a folder in natural entry order, stopping
+/// at the first hit (bounded walk, cancellable). RAW+companion
+/// pairs resolve to the RAW, matching collect_images.
+pub(crate) fn first_image_in_folder(
+    dir: &Path,
+    recursive: bool,
+    cancelled: &dyn Fn() -> bool,
+) -> Option<PathBuf> {
+    fn walk(
+        dir: &Path,
+        depth: usize,
+        recursive: bool,
+        cancelled: &dyn Fn() -> bool,
+        budget: &mut usize,
+    ) -> Option<PathBuf> {
+        if *budget == 0 || cancelled() {
+            return None;
+        }
+        let mut entries = read_entries_cancellable(dir, cancelled);
+        entries.sort_by(|a, b| natural_compare(&a.name, &b.name));
+        let raw_stems: std::collections::HashSet<String> = entries
+            .iter()
+            .filter(|e| !e.is_dir && is_raw_name(&e.name))
+            .filter_map(|e| e.path.file_stem().map(|s| s.to_string_lossy().to_lowercase()))
+            .collect();
+        for e in &entries {
+            if *budget == 0 || cancelled() {
+                return None;
+            }
+            *budget -= 1;
+            if e.is_dir {
+                if recursive && depth < 8 && !e.is_symlink {
+                    if let Some(hit) = walk(&e.path, depth + 1, recursive, cancelled, budget) {
+                        return Some(hit);
+                    }
+                }
+            } else if is_raw_name(&e.name) {
+                return Some(e.path.clone());
+            } else if is_image_name(&e.name) {
+                let paired = is_camera_pair_image_name(&e.name)
+                    && e.path
+                        .file_stem()
+                        .map(|s| raw_stems.contains(&s.to_string_lossy().to_lowercase()))
+                        .unwrap_or(false);
+                if !paired {
+                    return Some(e.path.clone());
+                }
+            }
+        }
+        None
+    }
+    let mut budget = 20_000usize;
+    walk(dir, 0, recursive, cancelled, &mut budget)
 }
 
 pub(crate) fn cover_original(
@@ -593,10 +677,29 @@ pub(crate) fn cover_original(
             fs::write(&dest, &bytes).ok()?;
             Some(dest.to_string_lossy().into_owned())
         }
-        "folder" => collect_images(Path::new(&item.path), !item.self_images)
-            .into_iter()
-            .next()
-            .map(|i| i.path.to_string_lossy().into_owned()),
+        "folder" => {
+            // First image only, early-exit: collecting every
+            // image recursively just to take the first made a
+            // DCIM/100NC_ZR cover enumerate thousands of photos
+            // on the card, outside the cover semaphore. A RAW
+            // first image goes through its embedded preview
+            // (decoding the NEF itself never worked).
+            let _permit = cover_semaphore().acquire_cancellable(cancelled)?;
+            let first = first_image_in_folder(
+                Path::new(&item.path),
+                !item.self_images,
+                cancelled,
+            )?;
+            if is_raw_name(&first.to_string_lossy()) {
+                match photo_page_jpeg(&first, cache_root) {
+                    Some(path) => Some(path.to_string_lossy().into_owned()),
+                    None => paired_jpeg(&first)
+                        .map(|p| p.to_string_lossy().into_owned()),
+                }
+            } else {
+                Some(first.to_string_lossy().into_owned())
+            }
+        }
         "container" if depth < 2 => {
             // Bounded: only inspect the first few children (natural order)
             // instead of scanning/classifying the whole container.
@@ -830,6 +933,7 @@ pub fn page_thumbnail(
                 std::slice::from_ref(req),
                 nested_entry,
                 cancelled,
+                true,
             )
             .ok()?;
             got.into_iter().next()?.path?
@@ -904,15 +1008,21 @@ pub(crate) fn cover_key_for_item(item: &Item) -> String {
     format!("{}:480", cover_key_stem(item))
 }
 
-/// Video cover via the Windows shell thumbnail provider
-/// (IShellItemImageFactory). Any failure returns None and the
-/// frontend shows the play-icon placeholder.
+/// Image via the Windows shell thumbnail provider
+/// (IShellItemImageFactory): video covers, and HEIF photos
+/// (camera .HIF/.heic) that neither the image crate nor
+/// WebView2 can decode — the shell can, when the HEIF Image
+/// Extensions are installed. Any failure returns None and the
+/// caller shows its placeholder / unsupported notice.
+pub(crate) fn shell_thumbnail_jpeg(path: &Path) -> Option<Vec<u8>> {
+    shell_thumbnail_jpeg_sized(path, 480)
+}
 #[cfg(not(windows))]
-fn shell_thumbnail_jpeg(_path: &Path) -> Option<Vec<u8>> {
+pub(crate) fn shell_thumbnail_jpeg_sized(_path: &Path, _px: u32) -> Option<Vec<u8>> {
     None
 }
 #[cfg(windows)]
-fn shell_thumbnail_jpeg(path: &Path) -> Option<Vec<u8>> {
+pub(crate) fn shell_thumbnail_jpeg_sized(path: &Path, px: u32) -> Option<Vec<u8>> {
     use windows::core::{Interface, PCWSTR};
     use windows::Win32::Foundation::SIZE;
     use windows::Win32::Graphics::Gdi::{
@@ -939,7 +1049,7 @@ fn shell_thumbnail_jpeg(path: &Path) -> Option<Vec<u8>> {
             let factory: IShellItemImageFactory = item.cast().ok()?;
             let hbmp: HBITMAP = factory
                 .GetImage(
-                    SIZE { cx: 480, cy: 480 },
+                    SIZE { cx: px.clamp(16, 4096) as i32, cy: px.clamp(16, 4096) as i32 },
                     SIIGBF_RESIZETOFIT | SIIGBF_BIGGERSIZEOK,
                 )
                 .ok()?;

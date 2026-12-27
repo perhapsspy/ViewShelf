@@ -418,10 +418,11 @@ export function renderBook() {
         const ph = document.createElement('div');
         ph.className = 'page-placeholder';
         ph.textContent = page.tooLarge ? t('reader.pageTooLarge')
+          : page.unsupported ? t('reader.pageUnsupportedFormat')
           : page.failed ? t((page._retryLevel || 0) >= 2
             ? 'reader.pageDamaged' : 'reader.pageFailed')
             : t('reader.pageLoading');
-        if (page.failed && !page.tooLarge) {
+        if (page.failed && !page.tooLarge && !page.unsupported) {
           ph.style.cursor = 'pointer';
           ph.tabIndex = 0;
           ph.setAttribute('role', 'button');
@@ -564,10 +565,20 @@ export function preloadAround(page) {
     hideNextPageHint();
     if (settings.fit === 'original') return;
     if (variant.maxDim === null) return; // magnifier: extraction only
+    let originalDecodes = 0;
     for (const p of order) {
       if (token !== preloadToken || reader !== book) return;
-      const url = book.pages[p].urls && book.pages[p].urls[variant.key];
+      const page = book.pages[p];
+      const url = page.urls && page.urls[variant.key];
       if (!url) continue;
+      // Original-size neighbours (loose folder pages before a
+      // display copy exists) decode at full resolution straight
+      // off the drive: five of them racing the visible page on
+      // a camera card starved the page being read. One is enough.
+      if (page.urlVariant === 'original') {
+        originalDecodes += 1;
+        if (originalDecodes > 1) continue;
+      }
       const img = new Image();
       img.fetchPriority = 'low';
       img.src = url;

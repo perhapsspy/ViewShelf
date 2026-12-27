@@ -1,11 +1,14 @@
 //! ViewShelf RAW develop plugin (v2.9.0, API v1).
 //!
-//! Full sensor develop through LibRaw (0.22.3, LGPL-2.1), loaded
-//! dynamically from libraw.dll beside this DLL in plugins/ —
-//! never linked, same pattern as pdfium.dll in the PDF plugin.
-//! Maker formats (CR2/CR3/NEF/ARW/ORF/RW2/PEF/RAF/SRW/DNG ...)
-//! develop with LibRaw's per-camera color matrices and the
-//! camera white balance recorded in the file.
+//! Full sensor develop through LibRaw (0.23.0-Snapshot202611,
+//! commit 42f89c16, LGPL-2.1), loaded dynamically from
+//! libraw.dll beside this DLL in plugins/ — never linked, same
+//! pattern as pdfium.dll in the PDF plugin. The snapshot (not
+//! stable 0.22.3) is what decodes Nikon HE/HE* NEF and knows
+//! the Nikon ZR. Maker formats (CR2/CR3/NEF/ARW/ORF/RW2/PEF/
+//! RAF/SRW/DNG ...) develop with LibRaw's per-camera color
+//! matrices and the camera white balance recorded in the file,
+//! cropped to the vendor active area (raw inset crop).
 //!
 //! Fallbacks when libraw.dll is absent or LibRaw refuses a file:
 //! the built-in uncompressed TIFF/DNG develop below, then the
@@ -405,35 +408,184 @@ fn develop(data: &[u8]) -> Option<Vec<u8>> {
     Some(out.into_inner())
 }
 
-/// Largest complete embedded JPEG (preview fallback for
-/// compressed RAW). Bounded scan.
-fn largest_embedded_jpeg(data: &[u8]) -> Option<Vec<u8>> {
-    let mut best: Option<(usize, usize)> = None; // start, len
-    let mut i = 0usize;
-    while i + 3 < data.len() {
-        if data[i] == 0xFF && data[i + 1] == 0xD8 && data[i + 2] == 0xFF {
-            // Find EOI.
-            let mut j = i + 2;
-            let mut end = None;
-            while j + 1 < data.len() {
-                if data[j] == 0xFF && data[j + 1] == 0xD9 {
-                    end = Some(j + 2);
+/* ---------------- embedded preview fallback ----------------
+ * Mirrors the core's raw_preview (src-tauri photo.rs): TIFF IFD
+ * preview references and the RAF header offset first, bounded
+ * SOI scan last, and every candidate validated as a real JPEG
+ * (SOI + SOF dimensions + EOI) before it can win. The previous
+ * naive SOI..first-EOI scan returned undecodable garbage for
+ * CR2/DNG/RAF: the preview's EXIF APP1 carries a thumbnail
+ * JPEG whose EOI truncates the outer preview, and false SOI
+ * pairs inside compressed sensor data span huge bogus ranges.
+ */
+
+const MAX_PREVIEW_BYTES: usize = 64 * 1024 * 1024;
+
+/// Dimensions from a JPEG SOF0/SOF1/SOF2 segment; None when the
+/// bytes are not a plausible JPEG (SOI, segment walk, EOI).
+/// Same validation as the core's jpeg_dimensions.
+fn jpeg_dimensions(bytes: &[u8]) -> Option<(u32, u32)> {
+    if bytes.len() < 4 || bytes[0] != 0xFF || bytes[1] != 0xD8 {
+        return None;
+    }
+    let mut at = 2usize;
+    let mut dims = None;
+    while at + 4 <= bytes.len() {
+        if bytes[at] != 0xFF {
+            return None;
+        }
+        let marker = bytes[at + 1];
+        if marker == 0xD9 {
+            break;
+        }
+        if marker == 0xDA {
+            // Start of scan: entropy data follows; dimensions
+            // must already be known, EOI near the end.
+            let tail = &bytes[bytes.len().saturating_sub(4096)..];
+            if !tail.windows(2).any(|w| w == [0xFF, 0xD9]) {
+                return None;
+            }
+            return dims;
+        }
+        if (0xD0..=0xD7).contains(&marker) || marker == 0x01 {
+            at += 2;
+            continue;
+        }
+        let len = u16::from_be_bytes([bytes[at + 2], bytes[at + 3]]) as usize;
+        if len < 2 || at + 2 + len > bytes.len() {
+            return None;
+        }
+        if matches!(marker, 0xC0 | 0xC1 | 0xC2) && len >= 7 {
+            let h = u16::from_be_bytes([bytes[at + 5], bytes[at + 6]]) as u32;
+            let w = u16::from_be_bytes([bytes[at + 7], bytes[at + 8]]) as u32;
+            if w == 0 || h == 0 || (w as u64) * (h as u64) > 400_000_000 {
+                return None;
+            }
+            dims = Some((w, h));
+        }
+        at += 2 + len;
+    }
+    dims
+}
+
+/// Fujifilm RAF: JPEG offset/length are big-endian u32 at
+/// 0x54/0x58 in the header.
+fn raf_preview_range(data: &[u8]) -> Option<(usize, usize)> {
+    if data.len() < 92 || !data.starts_with(b"FUJIFILMCCD-RAW") {
+        return None;
+    }
+    let off = u32::from_be_bytes(data[84..88].try_into().ok()?) as usize;
+    let len = u32::from_be_bytes(data[88..92].try_into().ok()?) as usize;
+    (off > 0 && len > 0 && len <= MAX_PREVIEW_BYTES
+        && off.checked_add(len).map(|e| e <= data.len()).unwrap_or(false))
+        .then_some((off, len))
+}
+
+/// TIFF IFD preview references: JPEGInterchangeFormat (513/514)
+/// and JPEG-compressed strips (Compression 6/7, tags 273/279).
+/// Lossless-JPEG sensor strips carry SOF3, which jpeg_dimensions
+/// rejects, so they can never win over a real preview.
+fn tiff_preview_ranges(data: &[u8]) -> Vec<(usize, usize)> {
+    let mut out = Vec::new();
+    let Some(tiff) = Tiff::parse(data) else { return out };
+    for ifd in &tiff.ifds() {
+        if let (Some(&off), Some(&len)) = (
+            tiff.values(ifd, 513).first(),
+            tiff.values(ifd, 514).first(),
+        ) {
+            let (off, len) = (off as usize, len as usize);
+            if off > 0 && len > 0 && len <= MAX_PREVIEW_BYTES
+                && off.checked_add(len).map(|e| e <= data.len()).unwrap_or(false)
+            {
+                out.push((off, len));
+            }
+        }
+        let compression = tiff.first(ifd, 259).unwrap_or(0.0) as u32;
+        if compression == 6 || compression == 7 {
+            let offsets = tiff.values(ifd, 273);
+            let lengths = tiff.values(ifd, 279);
+            for (off, len) in offsets.iter().zip(lengths.iter()) {
+                let (off, len) = (*off as usize, *len as usize);
+                if off > 0 && len > 0 && len <= MAX_PREVIEW_BYTES
+                    && off.checked_add(len)
+                        .map(|e| e <= data.len()).unwrap_or(false)
+                {
+                    out.push((off, len));
+                }
+            }
+        }
+    }
+    out
+}
+
+/// Bounded SOI scan for containers the TIFF walk cannot read
+/// (CR3/X3F/...). A candidate must validate via jpeg_dimensions;
+/// when the first EOI truncates it (EXIF thumbnail inside the
+/// preview's APP1), later EOI positions are tried, capped.
+fn scan_jpeg_ranges(data: &[u8]) -> Vec<(usize, usize)> {
+    let mut out = Vec::new();
+    let mut at = 0usize;
+    while at + 4 < data.len() && out.len() < 64 {
+        if data[at] == 0xFF && data[at + 1] == 0xD8 && data[at + 2] == 0xFF {
+            let limit = (at + MAX_PREVIEW_BYTES).min(data.len());
+            let mut search = at + 2;
+            let mut found = None;
+            for _ in 0..8 {
+                let mut end = None;
+                let mut i = search;
+                while i + 1 < limit {
+                    if data[i] == 0xFF && data[i + 1] == 0xD9 {
+                        end = Some(i + 2);
+                        break;
+                    }
+                    i += 1;
+                }
+                let Some(end) = end else { break };
+                if let Some((w, h)) = jpeg_dimensions(&data[at..end]) {
+                    // A tiny embedded thumbnail is not a preview.
+                    if w >= 320 || h >= 320 {
+                        found = Some(end);
+                    }
                     break;
                 }
-                j += 1;
+                search = end;
             }
-            if let Some(end) = end {
-                let len = end - i;
-                if len > 8192 && best.map(|(_, bl)| len > bl).unwrap_or(true) {
-                    best = Some((i, len));
-                }
-                i = end;
+            if let Some(end) = found {
+                out.push((at, end - at));
+                at = end;
                 continue;
             }
         }
-        i += 1;
+        at += 1;
     }
-    best.map(|(start, len)| data[start..start + len].to_vec())
+    out
+}
+
+/// Largest valid embedded JPEG preview (fallback for compressed
+/// RAW when LibRaw is absent or refuses the file). Largest by
+/// pixel area, then byte length; invalid candidates never win.
+fn largest_embedded_jpeg(data: &[u8]) -> Option<Vec<u8>> {
+    let mut ranges = tiff_preview_ranges(data);
+    if let Some(raf) = raf_preview_range(data) {
+        ranges.push(raf);
+    }
+    let mut best: Option<(u64, usize, usize)> = None; // area, off, len
+    let consider = |ranges: &[(usize, usize)], best: &mut Option<(u64, usize, usize)>| {
+        for &(off, len) in ranges {
+            if let Some((w, h)) = jpeg_dimensions(&data[off..off + len]) {
+                let area = (w as u64) * (h as u64);
+                if best.map(|(ba, _, bl)| (area, len) > (ba, bl)).unwrap_or(true) {
+                    *best = Some((area, off, len));
+                }
+            }
+        }
+    };
+    consider(&ranges, &mut best);
+    if best.is_none() {
+        let scanned = scan_jpeg_ranges(data);
+        consider(&scanned, &mut best);
+    }
+    best.map(|(_, off, len)| data[off..off + len].to_vec())
 }
 
 /* ---------------- LibRaw (dynamic, beside this DLL) ---------------- */
@@ -468,6 +620,10 @@ mod libraw {
         get_cam_mul: unsafe extern "C" fn(*mut Data, c_int) -> f32,
         set_user_mul: unsafe extern "C" fn(*mut Data, c_int, f32),
         set_demosaic: unsafe extern "C" fn(*mut Data, c_int),
+        // Optional: a manually placed older libraw.dll without
+        // it still develops, just uncropped.
+        adjust_to_raw_inset_crop:
+            Option<unsafe extern "C" fn(*mut Data, c_uint, f32) -> c_int>,
         set_output_color: unsafe extern "C" fn(*mut Data, c_int),
         set_output_bps: unsafe extern "C" fn(*mut Data, c_int),
     }
@@ -538,6 +694,13 @@ mod libraw {
                     std::mem::transmute(proc)
                 }};
             }
+            macro_rules! sym_opt {
+                ($name:literal) => {{
+                    let cname = CString::new($name).ok()?;
+                    GetProcAddress(handle, cname.as_ptr() as *const u8)
+                        .map(|proc| std::mem::transmute(proc))
+                }};
+            }
             Some(Api {
                 init: sym!("libraw_init"),
                 open_wfile: sym!("libraw_open_wfile"),
@@ -549,6 +712,8 @@ mod libraw {
                 get_cam_mul: sym!("libraw_get_cam_mul"),
                 set_user_mul: sym!("libraw_set_user_mul"),
                 set_demosaic: sym!("libraw_set_demosaic"),
+                adjust_to_raw_inset_crop:
+                    sym_opt!("libraw_adjust_to_raw_inset_crop"),
                 set_output_color: sym!("libraw_set_output_color"),
                 set_output_bps: sym!("libraw_set_output_bps"),
             })
@@ -602,6 +767,17 @@ mod libraw {
         if unsafe { (api.unpack)(data) } != 0 {
             return None;
         }
+        // Crop to the vendor active area (raw_inset_crops[0]):
+        // uncropped output is larger than nominal (e.g. Nikon
+        // Z6 6064x4040 vs 6048x4024, Z8 8280x5520 vs
+        // 8256x5504) and includes masked border pixels. Mask
+        // bit 0 only, so an in-camera aspect-ratio user crop
+        // ([1]) never tightens the develop. Must run after
+        // unpack (black-level from masked area) per LibRaw
+        // docs; no-op when the file carries no inset crop.
+        if let Some(adjust) = api.adjust_to_raw_inset_crop {
+            unsafe { adjust(data, 1, 0.55) };
+        }
         if unsafe { (api.dcraw_process)(data) } != 0 {
             return None;
         }
@@ -648,3 +824,99 @@ mod libraw {
         result
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Minimal JPEG shape jpeg_dimensions accepts: SOI, APP0,
+    /// optional APP1 payload, SOF0, SOS, entropy, EOI.
+    fn jpeg(w: u16, h: u16, app1: &[u8], entropy_len: usize) -> Vec<u8> {
+        let mut v = vec![0xFF, 0xD8];
+        v.extend([0xFF, 0xE0, 0, 16]);
+        v.extend(b"JFIF\0");
+        v.extend([0u8; 9]);
+        if !app1.is_empty() {
+            v.extend([0xFF, 0xE1]);
+            v.extend(((app1.len() + 2) as u16).to_be_bytes());
+            v.extend(app1);
+        }
+        v.extend([0xFF, 0xC0, 0, 17, 8]);
+        v.extend(h.to_be_bytes());
+        v.extend(w.to_be_bytes());
+        v.extend([3, 1, 0x22, 0, 2, 0x11, 1, 3, 0x11, 1]);
+        v.extend([0xFF, 0xDA, 0, 12, 3, 1, 0, 2, 0x11, 3, 0x11, 0, 63, 0]);
+        v.extend(vec![0x5Au8; entropy_len]);
+        v.extend([0xFF, 0xD9]);
+        v
+    }
+
+    #[test]
+    fn dimensions_validate_and_reject_truncation() {
+        let img = jpeg(6048, 4024, &[], 100);
+        assert_eq!(jpeg_dimensions(&img), Some((6048, 4024)));
+        // Truncated at an inner thumbnail EOI (CR2/DNG/RAF bug):
+        let thumb = jpeg(160, 120, &[], 10);
+        let outer = jpeg(6048, 4024, &thumb, 100);
+        let inner_eoi = outer.windows(2).position(|w| w == [0xFF, 0xD9]).unwrap();
+        assert_eq!(jpeg_dimensions(&outer[..inner_eoi + 2]), None);
+        assert_eq!(jpeg_dimensions(&outer), Some((6048, 4024)));
+        assert_eq!(jpeg_dimensions(b"\xFF\xD8\xFF\x00garbage"), None);
+    }
+
+    #[test]
+    fn scan_recovers_outer_preview_past_thumbnail_eoi() {
+        let thumb = jpeg(160, 120, &[], 10);
+        let outer = jpeg(6000, 4000, &thumb, 5000);
+        // False SOI in "sensor data" before the real preview,
+        // spanning a larger bogus range than the preview.
+        let mut data = vec![0xFF, 0xD8, 0xFF, 0x00, 0x12, 0x34];
+        data.extend(vec![0x11u8; 9000]);
+        data.extend(&outer);
+        data.extend(vec![0x22u8; 9000]);
+        assert_eq!(largest_embedded_jpeg(&data), Some(outer));
+    }
+
+    #[test]
+    fn raf_header_offset_wins() {
+        let preview = jpeg(6240, 4160, &[], 4000);
+        let mut data = vec![0u8; 92];
+        data[..15].copy_from_slice(b"FUJIFILMCCD-RAW");
+        data[84..88].copy_from_slice(&92u32.to_be_bytes());
+        data[88..92].copy_from_slice(&(preview.len() as u32).to_be_bytes());
+        data.extend(&preview);
+        data.extend(vec![0x33u8; 20000]); // compressed sensor data
+        assert_eq!(largest_embedded_jpeg(&data), Some(preview));
+    }
+
+    #[test]
+    fn tiff_interchange_reference_wins() {
+        let thumb = jpeg(160, 120, &[], 10);
+        let preview = jpeg(6720, 4480, &thumb, 4000);
+        // LE TIFF, IFD0 at 8 with tags 513/514 -> preview at 38.
+        let mut data = Vec::new();
+        data.extend(b"II*\0");
+        data.extend(8u32.to_le_bytes());
+        data.extend(2u16.to_le_bytes());
+        for (tag, val) in [(513u16, 38u32), (514, preview.len() as u32)] {
+            data.extend(tag.to_le_bytes());
+            data.extend(4u16.to_le_bytes()); // LONG
+            data.extend(1u32.to_le_bytes());
+            data.extend(val.to_le_bytes());
+        }
+        data.extend(0u32.to_le_bytes()); // next IFD
+        assert_eq!(data.len(), 38);
+        data.extend(&preview);
+        data.extend(vec![0x44u8; 30000]);
+        assert_eq!(largest_embedded_jpeg(&data), Some(preview));
+    }
+
+    #[test]
+    fn garbage_only_returns_none() {
+        let mut data = vec![0xFF, 0xD8, 0xFF, 0x00];
+        data.extend(vec![0x55u8; 20000]);
+        data.extend([0xFF, 0xD9]);
+        assert_eq!(largest_embedded_jpeg(&data), None);
+    }
+}
+

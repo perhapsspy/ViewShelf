@@ -10,7 +10,13 @@
   <section id="libraryView" class="view hidden">
     <header id="libraryBar">
       <button id="libHomeBtn" class="bar-btn" title="시작 화면" aria-label="시작 화면" data-i18n-title="library.home" data-i18n-aria="library.home">⌂</button>
-      <button id="libOpenFolderBtn" class="bar-btn" title="폴더 열기 (Ctrl+Shift+O)" aria-label="폴더 열기" data-i18n-title="library.openFolderTitle" data-i18n-aria="library.openFolder">📁 <span data-i18n="library.openShort">열기</span></button>
+      <div class="bar-menu-wrap">
+        <button id="libOpenFolderBtn" class="bar-btn" aria-haspopup="true" aria-expanded="false" title="폴더 열기 / 파일 열기" aria-label="폴더 열기 / 파일 열기" data-i18n-title="library.openMenuTitle" data-i18n-aria="library.openMenuTitle">📁 <span data-i18n="library.openShort">열기</span> ▾</button>
+        <div id="libOpenMenu" class="bar-menu hidden">
+          <button id="libOpenFolderItem" class="bar-menu-item" title="폴더 열기 (Ctrl+Shift+O)" data-i18n-title="library.openFolderTitle">📁 <span data-i18n="library.openFolder">폴더 열기</span><span class="bar-menu-shortcut">Ctrl+Shift+O</span></button>
+          <button id="libOpenFileItem" class="bar-menu-item" title="파일 열기 — 이미지, 압축파일, EPUB, TXT, DOCX, HWPX (Ctrl+O)" data-i18n-title="library.openFileTitle">🖼 <span data-i18n="library.openFile">파일 열기 (이미지 포함)</span><span class="bar-menu-shortcut">Ctrl+O</span></button>
+        </div>
+      </div>
       <button id="libUpBtn" class="bar-btn" title="상위 폴더 (Esc)" aria-label="상위 폴더 (Esc)" data-i18n-title="library.upTitle" data-i18n-aria="library.upTitle" disabled>⬆</button>
       <nav id="breadcrumb"></nav>
       <button id="libFolderModeBtn" class="bar-btn hidden" title="콜렉션으로 보기">▦ 콜렉션</button>
@@ -163,6 +169,17 @@
           <label class="book-setting-row"><span data-i18n="settings.gamma">감마</span> <input type="range" id="bookGamma" min="40" max="250" step="5"> <span id="bookGammaVal"></span></label>
           <label class="book-setting-row"><input type="checkbox" id="bookGrayscale"> <span data-i18n="settings.grayscale">흑백</span></label>
           <label class="book-setting-row"><input type="checkbox" id="bookInvert"> <span data-i18n="settings.invert">반전</span></label>
+          <div class="book-setting-group">
+            <span class="book-setting-name"><span data-i18n="lut.title">LUT 미리보기</span></span>
+          </div>
+          <label class="book-setting-row"><input type="checkbox" id="lutEnabled"> <span data-i18n="lut.enable">켜기</span></label>
+          <select id="lutSelect" title="LUT 미리보기" data-i18n-title="lut.title" aria-label="LUT 미리보기" data-i18n-aria="lut.title"></select>
+          <label class="book-setting-row"><span data-i18n="lut.strength">강도</span> <input type="range" id="lutStrength" min="0" max="100" step="1"> <span id="lutStrengthVal"></span></label>
+          <div class="book-setting-row lut-actions">
+            <button type="button" id="lutLoadBtn" class="bar-btn" title=".cube 불러오기" data-i18n="lut.load" data-i18n-title="lut.load">.cube 불러오기</button>
+            <button type="button" id="lutRemoveBtn" class="bar-btn" title="목록에서 삭제" data-i18n="lut.remove" data-i18n-title="lut.remove" disabled>목록에서 삭제</button>
+          </div>
+          <div class="lut-scope dim" data-i18n="lut.scope">페이지 넘김에만 적용, 원본 무변경</div>
           <div class="book-setting-group" data-text-setting>
             <span class="book-setting-name"><span data-i18n="bookSettings.text">텍스트</span><span class="override-dot hidden" data-override-dot="text">●</span></span>
             <button class="book-reset-btn" data-reset-group="text" title="기본값으로" data-i18n-title="bookSettings.resetGroup" disabled>↺</button>
@@ -572,7 +589,7 @@
       <h3 class="setting-group" data-i18n="about.7zipTitle">7-Zip 고지</h3>
       <p data-i18n="about.7zipBody">압축 해제: Igor Pavlov의 7-Zip 26.06 (x64) 콘솔 바이너리(7z.exe·7z.dll) 내장. GNU LGPL(일부 unRAR 제한, 일부 BSD 2/3-Clause). unRAR 제한으로 RAR 압축 알고리즘 재현 불가 — 해제 전용.</p>
       <h3 class="setting-group" data-i18n="about.librawTitle">LibRaw 고지</h3>
-      <p data-i18n="about.librawBody">RAW 현상 플러그인은 LibRaw 0.22.3(libraw.dll)을 동적 로드합니다. LGPL-2.1 / CDDL-1.0 이중 라이선스 중 LGPL로 배포되며, 라이선스 전문은 플러그인 zip에 포함되어 있습니다.</p>
+      <p data-i18n="about.librawBody">RAW 현상 플러그인은 LibRaw 202611 스냅샷(0.23.0-Snapshot202611, libraw.dll)을 동적 로드합니다. LGPL-2.1 / CDDL-1.0 이중 라이선스 중 LGPL로 배포되며, 라이선스 전문은 플러그인 zip에 포함되어 있습니다.</p>
       <p><span data-i18n="about.7zipSource">소스 및 라이선스 전문: </span><span class="about-url">https://www.7-zip.org/</span></p>
       <h3 class="setting-group" data-i18n="about.appLicenseTitle">ViewShelf 라이선스</h3>
       <p data-i18n="about.appLicenseBody">MIT License. Copyright (c) 2026 ViewShelf contributors. 사용·복제·수정·배포 가능, 저작권 및 라이선스 고지 포함 조건. 무보증.</p>
@@ -605,6 +622,7 @@ autocfg 1.5.2 — Apache-2.0 OR MIT
 base64 0.21.7 — MIT OR Apache-2.0
 base64 0.22.1 — MIT OR Apache-2.0
 base64 0.23.1 — MIT OR Apache-2.0
+base64ct 1.8.3 — Apache-2.0 OR MIT
 bit-set 0.11.1 — Apache-2.0 OR MIT
 bit-vec 0.10.2 — Apache-2.0 OR MIT
 bitflags 2.13.2 — MIT OR Apache-2.0
@@ -660,6 +678,7 @@ darling 0.24.1 — MIT
 darling_core 0.24.1 — MIT
 darling_macro 0.24.1 — MIT
 dbus 0.9.12 — Apache-2.0/MIT
+der 0.8.3 — Apache-2.0 OR MIT
 deranged 0.5.9 — MIT OR Apache-2.0
 derive_more 2.1.1 — MIT
 derive_more-impl 2.1.1 — MIT
@@ -699,8 +718,10 @@ flate2 1.1.11 — MIT OR Apache-2.0
 fnv 1.0.7 — Apache-2.0 / MIT
 foldhash 0.1.5 — Zlib
 foldhash 0.2.0 — Zlib
+foreign-types 0.3.2 — MIT/Apache-2.0
 foreign-types 0.5.0 — MIT/Apache-2.0
 foreign-types-macros 0.2.4 — MIT/Apache-2.0
+foreign-types-shared 0.1.1 — MIT/Apache-2.0
 foreign-types-shared 0.3.1 — MIT/Apache-2.0
 form_urlencoded 1.2.3 — MIT OR Apache-2.0
 futures-channel 0.3.34 — MIT OR Apache-2.0
@@ -814,6 +835,7 @@ mio 1.2.6 — MIT
 moxcms 0.8.2 — BSD-3-Clause OR Apache-2.0
 muda 0.22.3 — Apache-2.0 OR MIT
 multiversion_no_op 1.0.0 — Apache-2.0 OR MIT
+native-tls 0.2.18 — MIT OR Apache-2.0
 ndk 0.9.0 — MIT OR Apache-2.0
 ndk-context 0.1.1 — MIT OR Apache-2.0
 ndk-sys 0.6.0+11769913 — MIT OR Apache-2.0
@@ -842,6 +864,10 @@ objc2-user-notifications 0.3.2 — Zlib OR Apache-2.0 OR MIT
 objc2-web-kit 0.3.2 — Zlib OR Apache-2.0 OR MIT
 once_cell 1.21.4 — MIT OR Apache-2.0
 opaque-debug 0.3.1 — MIT OR Apache-2.0
+openssl 0.10.83 — Apache-2.0
+openssl-macros 0.1.2 — MIT OR Apache-2.0
+openssl-probe 0.2.2 — MIT OR Apache-2.0
+openssl-sys 0.9.119 — MIT
 option-ext 0.2.0 — MPL-2.0
 ordered-stream 0.2.1 — MIT OR Apache-2.0
 pango 0.22.9 — MIT
@@ -849,6 +875,7 @@ pango-sys 0.22.11 — MIT
 parking 2.2.1 — Apache-2.0 OR MIT
 parking_lot 0.12.5 — MIT OR Apache-2.0
 parking_lot_core 0.9.12 — MIT OR Apache-2.0
+pem-rfc7468 1.0.0 — Apache-2.0 OR MIT
 percent-encoding 2.3.2 — MIT OR Apache-2.0
 phf 0.14.0 — MIT
 phf_codegen 0.14.0 — MIT
@@ -888,11 +915,15 @@ rusqlite 0.37.0 — MIT
 rustc-hash 2.1.5 — Apache-2.0 OR MIT
 rustc_version 0.4.1 — MIT OR Apache-2.0
 rustix 1.1.7 — Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT
+rustls-pki-types 1.16.0 — MIT OR Apache-2.0
 rustversion 1.0.23 — MIT OR Apache-2.0
 same-file 1.0.6 — Unlicense/MIT
+schannel 0.1.31 — MIT
 schemars 0.8.22 — MIT
 schemars_derive 0.8.22 — MIT
 scopeguard 1.2.0 — MIT OR Apache-2.0
+security-framework 3.7.0 — MIT OR Apache-2.0
+security-framework-sys 2.17.0 — MIT OR Apache-2.0
 selectors 0.41.0 — MPL-2.0
 semver 1.0.28 — MIT OR Apache-2.0
 serde 1.0.230 — MIT OR Apache-2.0
@@ -980,8 +1011,11 @@ uds_windows 1.2.1 — MIT
 unicode-ident 1.0.27 — (MIT OR Apache-2.0) AND Unicode-3.0
 unicode-segmentation 1.14.0 — MIT OR Apache-2.0
 universal-hash 0.5.1 — MIT OR Apache-2.0
+ureq 3.6.1 — MIT OR Apache-2.0
+ureq-proto 0.7.3 — MIT OR Apache-2.0
 url 2.5.9 — MIT OR Apache-2.0
 urlpattern 0.6.0 — MIT
+utf8-zero 0.8.1 — MIT OR Apache-2.0
 utf8_iter 1.1.0 — Apache-2.0 OR MIT
 utf_types 1.0.0 — Apache-2.0 OR MIT
 uuid 1.30.0 — Apache-2.0 OR MIT

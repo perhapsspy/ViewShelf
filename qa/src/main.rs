@@ -293,12 +293,12 @@ fn main() {
                 max_dim, force: false,
             };
             let t = std::time::Instant::now();
-            library::get_archive_pages(&zip_path, &cache, &[req(0, None)], &|| false).unwrap();
+            library::get_archive_pages(&zip_path, &cache, &[req(0, None)], &|| false, false).unwrap();
             let orig_ms = t.elapsed().as_secs_f64() * 1000.0;
             let t = std::time::Instant::now();
             library::get_archive_pages(&zip_path, &cache,
                 &[req(1, Some(1600)), req(2, Some(1600)), req(3, Some(1600))],
-                &|| false).unwrap();
+                &|| false, false).unwrap();
             let disp3_ms = t.elapsed().as_secs_f64() * 1000.0;
             println!("BENCH open #{round}: list={list_ms:.1}ms first-original={orig_ms:.1}ms sample3-display={disp3_ms:.1}ms pages={}",
                 pages.len());
@@ -587,7 +587,7 @@ fn main() {
         let (mut ok, mut contained) = (false, true);
         if let Ok(v) = &resolved {
             let reqs = pages_of(v);
-            if let Ok(got) = library::get_archive_pages_nested(&target, &cache, &reqs, None, &no_cancel) {
+            if let Ok(got) = library::get_archive_pages_nested(&target, &cache, &reqs, None, &no_cancel, false) {
                 ok = !got.is_empty();
                 contained = got.iter().all(|r| r.path.as_ref().map(|p| p.starts_with(&cache)).unwrap_or(true));
             }
@@ -603,7 +603,7 @@ fn main() {
         let mut ok = false;
         if let Ok(v) = &resolved {
             let reqs = pages_of(v);
-            if let Ok(got) = library::get_archive_pages_nested(&target, &cache, &reqs, None, &no_cancel) {
+            if let Ok(got) = library::get_archive_pages_nested(&target, &cache, &reqs, None, &no_cancel, false) {
                 ok = got.len() == 2;
             }
         }
@@ -616,7 +616,7 @@ fn main() {
         if let Ok(v) = &resolved {
             let reqs = pages_of(v);
             excluded = reqs.len() == 1 && reqs[0].entry == "002.jpg";
-            if let Ok(got) = library::get_archive_pages_nested(&target, &cache, &reqs, None, &no_cancel) {
+            if let Ok(got) = library::get_archive_pages_nested(&target, &cache, &reqs, None, &no_cancel, false) {
                 served = got.iter().any(|r| r.path.is_some());
             }
         }
@@ -688,7 +688,7 @@ fn main() {
         let mut bomb_refused = false;
         if let Ok(v) = &resolved {
             let reqs = pages_of(v);
-            match library::get_archive_pages_nested(&bomb, &cache, &reqs, None, &no_cancel) {
+            match library::get_archive_pages_nested(&bomb, &cache, &reqs, None, &no_cancel, false) {
                 Err(e) => bomb_refused = e.contains("너무 커"),
                 Ok(got) => bomb_refused = got.is_empty(),
             }
@@ -738,7 +738,7 @@ fn main() {
         let mut capped = false;
         if let Ok(v) = &resolved {
             let reqs: Vec<_> = pages_of(v).into_iter().take(200).collect();
-            if let Ok(got) = library::get_archive_pages_nested(&target, &cache, &reqs, None, &no_cancel) {
+            if let Ok(got) = library::get_archive_pages_nested(&target, &cache, &reqs, None, &no_cancel, false) {
                 capped = got.len() <= 128 && !got.is_empty();
             }
         }
@@ -968,7 +968,7 @@ fn main() {
                     let reqs: Vec<library::PageRequest> = pages.iter().take(3).enumerate().map(|(i,p)| library::PageRequest{
                         index: i, entry: p["entry"].as_str().unwrap_or("").into(), size: p["size"].as_u64().unwrap_or(0), max_dim: None, force: false}).collect();
                     let nested = v["item"]["nestedEntry"].as_str();
-                    match library::get_archive_pages_nested(&target, &cache, &reqs, nested, &no_cancel) {
+                    match library::get_archive_pages_nested(&target, &cache, &reqs, nested, &no_cancel, false) {
                         Ok(got) => println!("GET_PAGES OK {} -> {:?}", got.len(), got.iter().map(|r| (r.index, r.path.as_ref().map(|p| p.exists()).unwrap_or(false), r.path.as_ref().and_then(|p| std::fs::metadata(p).ok()).map(|m|m.len()).unwrap_or(0))).collect::<Vec<_>>()),
                         Err(e) => println!("GET_PAGES ERR {e}"),
                     }

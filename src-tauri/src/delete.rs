@@ -1383,7 +1383,7 @@ mod tests {
             ),
             Err("other")
         );
-        assert_eq!(plan_delete_impl(&[bad])["skippedCount"], json!(1));
+        assert_eq!(plan_delete_impl(&[bad], true)["skippedCount"], json!(1));
     }
 
     #[test]

@@ -218,6 +218,7 @@ export function closeBarMenus() {
 export function anyBarMenuOpen() {
   return barMenus.some((entry) => entry.open);
 }
+setupBarMenu('libOpenFolderBtn', 'libOpenMenu');
 setupBarMenu('basisSortBtn', 'basisSortMenu');
 setupBarMenu('libMoreBtn', 'libMoreMenu');
 setupBarMenu('readerMoreBtn', 'readerMoreMenu');
@@ -343,21 +344,28 @@ if (bookResetAllBtn) {
     }
   });
 }
-$('libOpenFolderBtn').addEventListener('click', pickFolder);
+/* The bar keeps one 열기 button, but it opens a small menu:
+   the folder picker hides files by design (native dialogs pick
+   folders OR files, never both), which read as "images cannot
+   be opened" when the button went straight to the folder
+   dialog. The menu names both paths before any dialog opens. */
+$('libOpenFolderItem').addEventListener('click', pickFolder);
+$('libOpenFileItem').addEventListener('click', pickFile);
 const libHomeBtn = $('libHomeBtn');
 if (libHomeBtn) libHomeBtn.addEventListener('click', () => goStartScreen());
 for (const id of ['libFolderModeBtn', 'readerFolderModeBtn']) {
   const btn = $(id);
   if (btn) btn.addEventListener('click', () => toggleFolderMode());
 }
-/* File open has no button (folder button only in the bar);
-   Ctrl+O, drag-and-drop, and Explorer context menu cover it. */
+/* Dialog titles say what the picker can and cannot show: the
+   folder picker lists folders only, so its title states that
+   the images/files inside appear after the folder is opened. */
 async function pickFile() {
-  const file = await window.viewer.openDialog('file');
+  const file = await window.viewer.openDialog('file', t('dialog.openFileTitle'));
   if (file) resolveAndShow(file);
 }
 export async function pickFolder() {
-  const dir = await window.viewer.openDialog('folder');
+  const dir = await window.viewer.openDialog('folder', t('dialog.openFolderTitle'));
   if (dir) openLibrary(dir);
 }
 $('libUpBtn').addEventListener('click', () => {

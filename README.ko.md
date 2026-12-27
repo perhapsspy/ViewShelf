@@ -34,7 +34,7 @@
 [최신 릴리즈](https://github.com/perhapsspy/ViewShelf/releases/latest)에서 `viewshelf-portable.zip`을 받아 `viewshelf.exe`를 원하는 곳에 두고 실행하시면 됩니다. zip 안에는 링크를 담은 `README.txt`와 설명서·Q&A 사본(`docs/`)도 들어 있습니다.
 
 - 탐색기에서 압축파일/폴더 우클릭 → **ViewShelf로 열기**
-- 앱 실행 후 **열기** 버튼/`Ctrl+Shift+O`로 폴더, `Ctrl+O`로 파일 열기, 또는 창에 끌어다 놓기
+- 앱 실행 후 **열기** 버튼 메뉴에서 폴더/파일 열기(`Ctrl+Shift+O`/`Ctrl+O`), 또는 창에 끌어다 놓기
 - 업데이트: 시작 시 새 버전을 확인해(설정에서 끌 수 있음) 있으면 안내 바를 표시합니다. 다운로드와 exe 교체는 클릭하실 때만 해시 검증 후 진행되며, 이전 exe는 새 버전이 정상 시작할 때까지 `.exe.old`로 보관되고 재시작에 실패하면 복원됩니다. exe를 직접 교체하셔도 되며, 옆의 `viewshelf.db`가 설정을 이어받습니다. 구 코믹 뷰어(v1.x)에서 넘어오시는 경우, 같은 폴더에 `viewshelf.exe`를 두시는 것만으로 `comic-viewer.db`가 자동 마이그레이션됩니다.
 
 > 코드 서명이 없어 SmartScreen 경고가 표시될 수 있습니다. "추가 정보 → 실행"으로 진행하시면 됩니다. 자세한 선택지는 [SmartScreen 경고](#smartscreen-경고-해결-방법)를 참고해 주세요. 실행에는 Microsoft Edge WebView2 런타임이 필요합니다 (Windows 10/11 기본 포함).
@@ -49,7 +49,7 @@
 
 - 압축파일: ZIP·CBZ·RAR·CBR·7z·CB7·TAR 계열(tar/tar.gz/tar.xz/tar.bz2/tar.zst/cbt), 분할 압축(`.part1.rar`, `.001` 등)과 중첩 압축 포함, 비밀번호 압축파일은 다이얼로그 입력
 - 문서: EPUB(내장 표지·목차), TXT(CP949/UTF-8/UTF-16 인코딩 판정, 장 제목 분할), DOCX/HWPX(본문)
-- 이미지: jpg, jpeg, png, webp, gif, avif, jxl, bmp, jfif, tif, tiff (HEIC 제외), 숨김 파일과 `__MACOSX` 제외
+- 이미지: jpg, jpeg, png, webp, gif, avif, jxl, bmp, jfif, tif, tiff, hif/heic/heif (HEIF는 Windows HEIF 이미지 확장 사용), 숨김 파일과 `__MACOSX` 제외
 - RAW 사진: CR2/CR3/NEF/ARW/DNG/ORF/RW2/PEF/RAF/SRW 등 내장 미리보기 표시, RAW+JPG 페어는 한 장으로 취급
 - PDF: 선택 플러그인(pdfium) 설치 시 페이지 렌더링
 - 압축파일 안 래퍼 폴더는 투명하게 해제, 화별 하위 폴더는 화 목록으로 표시
@@ -138,7 +138,7 @@ NAS처럼 휴지통을 쓸 수 없는 위치에서는 첫 확인부터 영구 �
 
 ```bash
 python3 scripts/fetch_vendor.py   # vendor/7z.exe + vendor/7z.dll (7-Zip 26.06 고정, SHA-256 검증)
-python3 scripts/fetch_libraw.py   # LibRaw 0.22.3 소스 (SHA-256 검증)
+python3 scripts/fetch_libraw.py   # LibRaw 202611 스냅샷 소스 (커밋 고정, SHA-256 검증)
 python3 scripts/build_libraw.py   # vendor/libraw/libraw.dll (정적 CRT)
 pip install pillow
 python3 scripts/make_icon.py      # src-tauri/icons/* + src/icon.png
@@ -175,7 +175,7 @@ ViewShelf 본체는 [MIT 라이선스](LICENSE)로 배포됩니다.
 - **7-Zip** (`vendor/7z.exe`, `vendor/7z.dll`): Igor Pavlov 제작, 버전 26.06 (x64), https://www.7-zip.org/ 에서 입수 — GNU LGPL + unRAR 라이선스 제한(일부 BSD 2/3-Clause) 하에 배포, 전문은 `vendor/License-7zip.txt` 참고
   - `7z.exe` SHA256: `dc0493429fe28136fcb177a0e77c9875cbb3b0bff5f2f8eeba4df302e98cef76`
   - `7z.dll` SHA256: `500db9eb17f3c21b729ba41dd02ecfe1823da05028c7e4ba129084cc74cc364e`
-- **LibRaw** (RAW 플러그인 zip 안의 `libraw.dll`): 버전 0.22.3, https://www.libraw.org/ 에서 입수 — LGPL-2.1 / CDDL-1.0 이중 라이선스 중 LGPL로 배포, 별도 DLL 동적 로드, 라이선스 전문은 플러그인 zip에 포함. 소스는 `scripts/fetch_libraw.py`(고정 버전, SHA-256 검증)와 `scripts/build_libraw.py`로 재현 가능
+- **LibRaw** (RAW 플러그인 zip 안의 `libraw.dll`): 202611 스냅샷(0.23.0-Snapshot202611, 커밋 `42f89c165763272a5482a254c446337f8048e0df`), https://github.com/LibRaw/LibRaw 에서 입수 (스냅샷 안내 https://www.libraw.org/node/2882). 안정판 0.22.3 대신 스냅샷을 고정한 이유는 니콘 HE/HE* NEF 현상과 니콘 ZR 지원이 스냅샷에만 있기 때문. LGPL-2.1 / CDDL-1.0 이중 라이선스 중 LGPL로 배포, 별도 DLL 동적 로드, 라이선스 전문은 플러그인 zip에 포함. 소스는 `scripts/fetch_libraw.py`(커밋 고정, SHA-256 검증)와 `scripts/build_libraw.py`로 재현 가능
 - Tauri 및 Rust 크레이트: 각 패키지의 라이선스 — 전체 목록은 앱 설정 "정보" 섹션에 임베드
 
 unRAR 제한상 RAR 압축 알고리즘 재현에는 사용할 수 없습니다 (이 앱은 해제만 합니다).

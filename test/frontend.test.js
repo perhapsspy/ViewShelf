@@ -29,8 +29,9 @@ assert.ok(app.includes("if (!isFullscreen) return;"), 'cursor timer fullscreen-o
 
 // Original size: centered via auto margins (safe centering), initial
 // scroll centered once per page.
-assert.ok(css.includes('#bookStage.fit-original img:only-child'), 'single page centered');
-assert.ok(css.includes('#bookStage.fit-original.spread img:first-child'), 'spread pair centered');
+// of-type, not child: the LUT overlay canvas is a stage sibling.
+assert.ok(css.includes('#bookStage.fit-original img:only-of-type'), 'single page centered');
+assert.ok(css.includes('#bookStage.fit-original.spread img:first-of-type'), 'spread pair centered');
 assert.ok(app.includes('centerOriginalStage'), 'initial center scroll');
 assert.ok(!/#bookStage\.fit-original\s*\{[^}]*justify-content:\s*center/.test(css),
   'no unsafe flex centering that clips overflow');
@@ -238,7 +239,7 @@ for (const file of moduleFiles) {
   const lines = readText(path.join(root, 'src/js', file), 'utf8')
     .split('\n').length;
   // i18n.js is string tables; it grows with every UI string.
-  const cap = file === 'i18n.js' ? 1310 : 900; // v2.8.0 culling/plugin, v2.9.0 LibRaw notice
+  const cap = file === 'i18n.js' ? 1370 : 900; // v2.8.0 culling/plugin, v2.9.0 LibRaw notice, LUT preview strings
   assert.ok(lines <= cap, `${file} under ${cap} lines (${lines})`);
 }
 assert.ok(app.includes('virtualWindow('), 'library window math used');
@@ -354,7 +355,9 @@ console.log('frontend.test.js: v1.6.0 static checks passed');
 {
   assert.ok(ids.includes('renameSheet') && ids.includes('renameSheetWrap'),
     'rename sheet elements');
-  assert.ok(!html.includes('미리보기') && !html.includes('rename.preview'),
+  // Scoped to the rename sheet: LUT 미리보기 elsewhere is fine.
+  const renameHtml = html.slice(html.indexOf('id="renameSheetWrap"'));
+  assert.ok(!renameHtml.includes('미리보기') && !html.includes('rename.preview'),
     'no preview wording in rename dialog');
   assert.ok(app.includes('rename-sheet-input') && app.includes('pasteIntoSheet')
     && app.includes('manualSheetIds'), 'editable sheet wiring');
@@ -928,6 +931,28 @@ console.log('frontend.test.js: v1.6.0 static checks passed');
   assert.strictEqual(pageRequests.at(-1)[0].maxDim, 1024);
   await pages.ensurePages([1], true, pages.ORIGINAL_VARIANT);
   assert.ok(!('maxDim' in pageRequests.at(-1)[0]), 'original omits maxDim');
+
+  // Slow removable media: extraction watchdog scales with size,
+  // urgent batches are byte-bounded and start at the current page.
+  assert.strictEqual(pages.pageExtractTimeoutMs(0), 300000);
+  assert.ok(pages.pageExtractTimeoutMs(500 * 1024 * 1024) > 600000);
+  assert.strictEqual(pages.pageExtractTimeoutMs(64 * 1024 * 1024 * 1024), 3600000);
+  for (let i = 20; i < 30; i += 1) bookPages[i].size = 25 * 1024 * 1024;
+  state.reader.page = 25;
+  const reqBefore = pageRequests.length;
+  await pages.ensurePages(
+    [20, 21, 22, 23, 24, 25, 26, 27, 28, 29], true, pages.displayVariant(1000));
+  const batches = pageRequests.slice(reqBefore);
+  assert.ok(batches.length >= 3, `chunked into ${batches.length} calls`);
+  assert.ok(batches[0].some((r) => r.index === 25),
+    'current page in the first urgent batch');
+  for (const batch of batches) {
+    assert.ok(batch.length <= pages.MAX_PAGE_BATCH_PAGES);
+    const bytes = batch.reduce((sum, r) => sum + (r.size || 0), 0);
+    assert.ok(bytes <= pages.MAX_PAGE_BATCH_BYTES,
+      `batch bytes bounded: ${bytes}`);
+  }
+  state.reader.page = 0;
   assert.ok(pages.pageSatisfies(bookPages[0], pages.displayVariant(1000)));
   assert.ok(!pages.pageSatisfies(bookPages[0], pages.ORIGINAL_VARIANT));
 
@@ -2040,9 +2065,9 @@ console.log('frontend.test.js: v1.6.0 backend index tests passed');
     html.indexOf('id="libUpBtn"'));
   assert.ok(libBar.includes('📁 <span data-i18n="library.openShort">열기</span>'),
     'open button is folder icon + 열기');
-  assert.ok(libBar.includes('data-i18n-aria="library.openFolder"')
+  assert.ok(libBar.includes('data-i18n-aria="library.openMenuTitle"')
     && libBar.includes('data-i18n-title="library.openFolderTitle"'),
-    'open button aria/title still say folder');
+    'open button aria names the menu, folder item keeps folder title');
   assert.ok(/#libraryBar \{\n  position: absolute;/.test(css),
     'library bar overlays the list');
   assert.ok(css.includes('padding-top: calc(var(--library-bar-h) + 26px)'),
@@ -2457,6 +2482,29 @@ console.log('frontend.test.js: v1.6.0 backend index tests passed');
   assert.ok(packager.includes('libraw.dll')
     && packager.includes('LICENSE-LibRaw.txt'),
     'raw plugin zip carries libraw.dll + LGPL text');
+  // 202611 snapshot pin: Nikon HE/HE* + ZR exist only there.
+  // Fetch and build must agree on the commit, and both build
+  // paths must refuse a source tree without the HE decoder.
+  const librawFetcher = readText(
+    path.join(root, 'scripts/fetch_libraw.py'), 'utf8');
+  const commit = '42f89c165763272a5482a254c446337f8048e0df';
+  assert.ok(librawFetcher.includes(commit)
+    && librawBuilder.includes(commit)
+    && librawFetcher.includes('Snapshot202611')
+    && librawFetcher.includes('nikonhe.cpp')
+    && librawBuilder.includes('nikonhe.obj')
+    && librawBuilder.includes('sony_arw6.cpp'),
+    'LibRaw pinned to 202611 snapshot commit in fetch + build');
+  assert.ok(rawPlugin.includes('libraw_adjust_to_raw_inset_crop')
+    && rawPlugin.includes('raf_preview_range')
+    && rawPlugin.includes('jpeg_dimensions')
+    && !rawPlugin.includes('len > 8192'),
+    'raw plugin crops to active area and validates fallback JPEGs');
+  const pagesRs = readText(
+    path.join(root, 'src-tauri/src/library/pages.rs'), 'utf8');
+  assert.ok(pagesRs.includes('"plugin2"')
+    && pagesRs.includes('jpeg_dimensions(&bytes)'),
+    'core validates plugin output before caching, old cache orphaned');
   console.log('frontend.test.js: v2.9.0 LibRaw checks passed');
 }
 }
@@ -2487,8 +2535,16 @@ console.log('frontend.test.js: v1.6.0 backend index tests passed');
   const pagesJs = readText(path.join(root, 'src/js/pages.js'), 'utf8');
   const webtoonJs = readText(path.join(root, 'src/js/webtoon.js'), 'utf8');
   assert.ok(pagesJs.includes('Promise.resolve(false)')
-    && pagesJs.includes('}).then(() => true);'),
+    && pagesJs.includes('Promise.all(waits).then(() => true)'),
     'ensurePages reports whether work was queued');
+  // Slow-media page loading: urgent batches never absorb
+  // prefetch, watchdog scales with declared bytes.
+  assert.ok(pagesJs.includes('batch[0].urgent && !next.urgent'),
+    'urgent batch does not merge prefetch');
+  assert.ok(pagesJs.includes('pageExtractTimeoutMs(totalBytes)'),
+    'extraction watchdog is size-scaled');
+  assert.ok(pagesJs.includes('unsupported_format'),
+    'HEIF unsupported notice handled');
   assert.ok(webtoonJs.includes('.then((queued) =>')
     && webtoonJs.includes('if (queued &&'),
     'webtoon pool re-runs only after queued work settles');
@@ -2496,4 +2552,80 @@ console.log('frontend.test.js: v1.6.0 backend index tests passed');
     && webtoonJs.includes('pool.gen === gen'),
     'stale webtoon render rAF cannot scroll a newer pool');
   console.log('frontend.test.js: v2.9.1 freeze checks passed');
+}
+
+// Open-button UX: one 열기 button, small menu naming both paths.
+// The folder picker hides files by design, which read as "images
+// cannot be opened" when the button went straight to it; the file
+// picker filter also hid every image. Guard both fixes.
+{
+  const controls = readText(path.join(root, 'src/js/controls.js'), 'utf8');
+  const bridge = readText(path.join(root, 'src/bridge.js'), 'utf8');
+  const mainRs = readText(path.join(root, 'src-tauri/src/main.rs'), 'utf8');
+  for (const id of ['libOpenMenu', 'libOpenFolderItem', 'libOpenFileItem']) {
+    assert.ok(ids.includes(id), `open menu ${id}`);
+  }
+  assert.ok(html.includes('id="libOpenFolderBtn" class="bar-btn" aria-haspopup="true"'),
+    'open button announces its menu');
+  assert.ok(html.includes('data-i18n="library.openFile"')
+    && html.includes('Ctrl+Shift+O') && html.includes('Ctrl+O'),
+    'menu items name folder/file paths with shortcuts');
+  assert.ok(controls.includes("setupBarMenu('libOpenFolderBtn', 'libOpenMenu')")
+    && controls.includes("$('libOpenFolderItem').addEventListener('click', pickFolder)")
+    && controls.includes("$('libOpenFileItem').addEventListener('click', pickFile)"),
+    'open menu wiring');
+  assert.ok(!controls.includes("$('libOpenFolderBtn').addEventListener('click', pickFolder)"),
+    'open button no longer jumps straight to the folder picker');
+  // Dialog titles explain what each picker shows (localized).
+  assert.ok(controls.includes("openDialog('folder', t('dialog.openFolderTitle'))")
+    && controls.includes("openDialog('file', t('dialog.openFileTitle'))"),
+    'localized dialog titles passed');
+  assert.ok(bridge.includes("invoke('open_dialog', { kind, title })"),
+    'bridge forwards dialog title');
+  assert.ok(mainRs.includes('dialog.set_title(title)'),
+    'backend applies dialog title');
+  // File filter includes images, not just archives/books.
+  assert.ok(mainRs.includes('const OPEN_FILE_EXTS')
+    && mainRs.includes('"jpg", "jpeg", "png", "webp"')
+    && mainRs.includes('.add_filter("ViewShelf", OPEN_FILE_EXTS)'),
+    'file picker filter includes images');
+  assert.ok(css.includes('#libOpenMenu { left: 0; right: auto; }'),
+    'open menu aligned to left edge of bar');
+  console.log('frontend.test.js: open menu/dialog checks passed');
+}
+
+// LUT preview: page-mode WebGL overlay, user .cube list, presets.
+{
+  const lutSrc = readText(path.join(root, 'src/js/lut.js'), 'utf8');
+  const mainRs = readText(path.join(root, 'src-tauri/src/main.rs'), 'utf8');
+  for (const id of ['lutEnabled', 'lutSelect', 'lutStrength',
+    'lutStrengthVal', 'lutLoadBtn', 'lutRemoveBtn']) {
+    assert.ok(ids.includes(id), `LUT control ${id}`);
+  }
+  assert.ok(html.includes('data-i18n="lut.scope"')
+    && html.includes('페이지 넘김에만 적용, 원본 무변경'),
+  'LUT scope stated in the menu (page mode only, originals unchanged)');
+  assert.ok(lutSrc.includes("reader.mode === 'book'"),
+    'LUT overlay is page-mode only');
+  assert.ok(!lutSrc.includes('webtoonStage'),
+    'scroll mode pays nothing for LUT');
+  assert.ok(lutSrc.includes("getContext('webgl'") && lutSrc.includes('uStrength')
+    && lutSrc.includes('sample3d') && lutSrc.includes('sample1d'),
+  'WebGL 1D/3D LUT shader with strength blending');
+  assert.ok(css.includes('#bookStage canvas.lut-overlay')
+    && css.includes('pointer-events: none'),
+  'overlay canvas never blocks page interaction');
+  assert.ok(lutSrc.includes("openDialog('lut'") && lutSrc.includes('readLutFile')
+    && lutSrc.includes('lutUserFiles') && lutSrc.includes('lutRemoveBtn'),
+  'user .cube load/list/remove wiring');
+  assert.ok(bridge.includes("invoke('read_lut_file', { path })"),
+    'bridge forwards read_lut_file');
+  assert.ok(mainRs.includes('fn read_lut_file_at')
+    && mainRs.includes('LUT_FILE_MAX_BYTES')
+    && mainRs.includes('add_filter("LUT", &["cube"])')
+    && mainRs.includes('"lutUserFiles": []'),
+  'backend bounds .cube reads and carries LUT defaults');
+  assert.ok(app.includes('syncLutUi()'),
+    'settings apply syncs the LUT menu');
+  console.log('frontend.test.js: LUT preview checks passed');
 }

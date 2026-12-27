@@ -372,7 +372,7 @@ const KNOWN_SHORTCUTS = {
   magnifierBtn: 'G', thumbBtn: 'T',
   prevVolumeBtn: '[', nextVolumeBtn: ']',
   prevPageBtn: '←', nextPageBtn: '→',
-  libOpenFolderBtn: 'Ctrl+Shift+O', libUpBtn: 'Esc',
+  libUpBtn: 'Esc', // 열기 button opens a menu; its items show Ctrl+O / Ctrl+Shift+O
   basisSortBtn: 'B', libMoreBtn: '.', readerMoreBtn: '.',
   libSettingsBtn: 'Ctrl+,', readerSettingsBtn: 'Ctrl+,',
   selectionModeBtn: 'S', metaToggleBtn: 'I', viewToggleBtn: 'V',

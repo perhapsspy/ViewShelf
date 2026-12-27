@@ -94,7 +94,10 @@
     clearThumbs: () => invoke('clear_thumbs'),
     thumbStats: () => invoke('thumb_stats'),
     getPageThumb: (args) => invoke('get_page_thumb', args),
-    openDialog: (kind) => invoke('open_dialog', { kind }),
+    openDialog: (kind, title) => invoke('open_dialog', { kind, title }),
+    // LUT preview: read one user-picked .cube as text (size-capped
+    // in the backend); parsing/applying is frontend-only.
+    readLutFile: (path) => invoke('read_lut_file', { path }),
     toggleFullscreen: () => invoke('toggle_fullscreen'),
     registerContextMenu: () => invoke('register_context_menu'),
     unregisterContextMenu: () => invoke('unregister_context_menu'),

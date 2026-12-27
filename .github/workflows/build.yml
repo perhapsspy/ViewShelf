@@ -109,9 +109,10 @@ jobs:
       # the cargo builds entirely. Packaging still runs every time
       # (cheap, and the manifest carries the core version), so
       # every release attaches fresh plugin zips + manifest.
-      # RAW develop is LibRaw (v2.9.0): pinned source tarball,
-      # built here with a static CRT, shipped as libraw.dll
-      # beside the plugin DLL with its LGPL text.
+      # RAW develop is LibRaw (v2.9.0): 202611 snapshot pinned
+      # by commit (Nikon HE/HE* + ZR), built here with a static
+      # CRT, shipped as libraw.dll beside the plugin DLL with
+      # its LGPL text.
       - name: Restore plugin DLL cache
         id: plugin-cache
         uses: actions/cache@v4

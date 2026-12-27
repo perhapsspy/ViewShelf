@@ -25,7 +25,14 @@ pub fn emit_log(msg: &str) {
 
 pub const IMAGE_EXTS: &[&str] = &[
     ".jpg", ".jpeg", ".png", ".webp", ".gif", ".avif", ".bmp", ".jfif", ".tif", ".tiff", ".jxl",
+    // Camera HEIF (Nikon Z series writes .HIF; phones .heic/.heif).
+    // Listed and paired like JPEG; decoding goes through the
+    // Windows shell thumbnail provider (the image crate and
+    // WebView2 have no HEIF decoder of their own), with an
+    // explicit unsupported notice when that is unavailable.
+    ".hif", ".heic", ".heif",
 ];
+pub const HEIF_EXTS: &[&str] = &[".hif", ".heic", ".heif"];
 pub const ARCHIVE_EXTS: &[&str] = &[
     ".zip", ".cbz", ".rar", ".cbr", ".7z", ".cb7", ".tar", ".cbt", ".tgz", ".txz", ".tbz2",
     ".tzst",
@@ -43,6 +50,10 @@ pub const NON_ARCHIVE_EXTS: &[&str] = &[
     ".xml", ".html", ".htm", ".css", ".js", ".ini", ".log", ".nfo", ".sfv", ".par2", ".torrent",
     ".iso", ".img", ".dmg", ".apk", ".jar", ".db", ".sqlite", ".lnk", ".url", ".srt", ".ass",
     ".vtt", ".ttf", ".otf", ".woff", ".woff2",
+    // Camera-card companions: XMP sidecars (one per photo —
+    // sniffing each on a card was pure waste), Nikon volume
+    // marker, video thumbnail companions.
+    ".xmp", ".dsc", ".thm",
 ];
 const SKIP_DIR_NAMES: &[&str] = &[
     "__macosx",
@@ -62,6 +73,18 @@ pub fn ext_of(name: &str) -> String {
 
 pub fn is_image_name(name: &str) -> bool {
     IMAGE_EXTS.contains(&ext_of(name).as_str())
+}
+
+pub fn is_heif_name(name: &str) -> bool {
+    HEIF_EXTS.contains(&ext_of(name).as_str())
+}
+
+/// The rendered companion a camera writes beside a RAW file:
+/// JPEG, or HEIF on bodies that offer RAW+HEIF (Nikon Z). A
+/// same-stem companion is absorbed into the RAW item/page
+/// instead of showing as a duplicate photo.
+pub fn is_camera_pair_image_name(name: &str) -> bool {
+    matches!(ext_of(name).as_str(), ".jpg" | ".jpeg" | ".jfif") || is_heif_name(name)
 }
 
 /// The archive extension of a name (compound-aware), lowercased,

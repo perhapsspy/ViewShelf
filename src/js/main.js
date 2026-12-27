@@ -22,6 +22,7 @@ import './thumbs.js';
 import './webtoon.js';
 import './controls.js';
 import './settings.js';
+import './lut.js';
 import { inlineRenameState, openRename, startInlineRename } from './rename.js';
 
 hooks.openReaderBook = openReaderBook;

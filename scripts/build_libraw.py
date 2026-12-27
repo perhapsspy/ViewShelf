@@ -22,14 +22,20 @@ import argparse, concurrent.futures, glob, os, shutil, struct
 import subprocess, sys, tempfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-VERSION = "0.22.3"
-SRC_DIR = os.path.join(ROOT, "vendor", "libraw-src", f"LibRaw-{VERSION}")
+# LibRaw 202611 snapshot (0.23.0-Snapshot202611), pinned by
+# commit: Nikon HE/HE* decoding + Nikon ZR support exist only
+# there, not in stable 0.22.3. Keep in sync with fetch_libraw.py.
+VERSION = "0.23.0-Snapshot202611"
+COMMIT = "42f89c165763272a5482a254c446337f8048e0df"
+SRC_DIR = os.path.join(ROOT, "vendor", "libraw-src", f"LibRaw-{COMMIT}")
 OUT_DIR = os.path.join(ROOT, "vendor", "libraw")
 OUT_DLL = os.path.join(OUT_DIR, "libraw.dll")
 
 
 def ensure_source():
-    if os.path.isfile(os.path.join(SRC_DIR, "libraw", "libraw.h")):
+    if os.path.isfile(os.path.join(SRC_DIR, "libraw", "libraw.h")) and \
+            os.path.isfile(os.path.join(
+                SRC_DIR, "src", "decoders", "nikonhe.cpp")):
         return True
     fetch = os.path.join(ROOT, "scripts", "fetch_libraw.py")
     return subprocess.call([sys.executable, fetch]) == 0
@@ -84,6 +90,11 @@ def build_windows():
     makefile = os.path.join(SRC_DIR, "Makefile.msvc")
     with open(makefile, encoding="utf-8", errors="replace") as f:
         text = f.read()
+    for obj in ("nikonhe.obj", "sony_arw6.obj"):
+        if obj not in text:
+            print(f"Makefile.msvc lacks {obj}; not the pinned "
+                  f"LibRaw {VERSION} source", file=sys.stderr)
+            return 1
     if "/MD" in text:
         # Static CRT: /MT instead of the upstream /MD default.
         with open(makefile, "w", encoding="utf-8") as f:
@@ -143,10 +154,17 @@ def build_linux_cross():
               "build the core exe once (cargo xwin build) first",
               file=sys.stderr)
         return 1
+    # Glob, not a list: the snapshot's new decoders
+    # (nikonhe.cpp, sony_arw6.cpp) are picked up automatically.
     sources = sorted(
         p for p in glob.glob(os.path.join(SRC_DIR, "src", "**", "*.cpp"),
                              recursive=True)
         if not p.endswith("_ph.cpp"))
+    names = {os.path.basename(p) for p in sources}
+    if not {"nikonhe.cpp", "sony_arw6.cpp"} <= names:
+        print(f"LibRaw sources lack snapshot decoders; not the "
+              f"pinned {VERSION} source", file=sys.stderr)
+        return 1
     obj_dir = os.path.join(SRC_DIR, "object-vs")
     os.makedirs(obj_dir, exist_ok=True)
     includes = [
@@ -247,7 +265,8 @@ def verify():
         return 1
     for sym in ("libraw_init", "libraw_open_wfile", "libraw_unpack",
                 "libraw_dcraw_process", "libraw_dcraw_make_mem_image",
-                "libraw_dcraw_clear_mem", "libraw_close"):
+                "libraw_dcraw_clear_mem", "libraw_close",
+                "libraw_adjust_to_raw_inset_crop", "libraw_version"):
         if sym not in exports:
             print(f"libraw.dll missing export {sym}", file=sys.stderr)
             return 1

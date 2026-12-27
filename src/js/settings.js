@@ -12,6 +12,7 @@ import { $, els, hooks, library, progressSlots, reader, settings, SETTING_DEFAUL
 import { applyImageAdjust, reapplyTrim } from './trim.js';
 import { friendlyError, saveSettings, toast } from './util.js';
 import { downloadPlugin, refreshPluginStatus, syncReaderPhotoUi } from './culling.js';
+import { syncLutUi } from './lut.js';
 // </imports>
 
 /* ---------- settings categories (tabs + search) ---------- */
@@ -185,6 +186,7 @@ export function applySettingsToUi(opts = {}) {
   els.pinBtn.title = t(settings.menuPinned ? 'reader.pinUntitle' : 'reader.pinTitle');
   applyImageAdjust();
   syncBookSettingsMenu();
+  syncLutUi();
   if (!settings.magnifier) hideMagnifier();
   if (opts.panel === false) return;
   if (opts.panel !== true && els.settingsPanel.classList.contains('hidden')) return;

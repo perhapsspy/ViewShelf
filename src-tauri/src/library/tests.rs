@@ -435,7 +435,7 @@ fn get_pages_applies_max_dim() {
         size: jpeg.len() as u64,
         max_dim: Some(1000), force: false,
     };
-    let got = get_archive_pages(&archive, &cache, &[req], &|| false).unwrap();
+    let got = get_archive_pages(&archive, &cache, &[req], &|| false, false).unwrap();
     assert_eq!(got.len(), 1);
     assert!(got[0].path.as_ref().unwrap().to_string_lossy().ends_with(".d1000.jpg"), "{:?}", got[0].path);
     assert_eq!(image::image_dimensions(got[0].path.as_ref().unwrap()).unwrap(), (1000, 667));
@@ -445,7 +445,7 @@ fn get_pages_applies_max_dim() {
         size: jpeg.len() as u64,
         max_dim: None, force: false,
     };
-    let got = get_archive_pages(&archive, &cache, &[req], &|| false).unwrap();
+    let got = get_archive_pages(&archive, &cache, &[req], &|| false, false).unwrap();
     assert!(got[0].path.as_ref().unwrap().to_string_lossy().ends_with("page-000000.jpg"), "{:?}", got[0].path);
     let _ = fs::remove_dir_all(&dir);
 }
@@ -817,7 +817,7 @@ fn get_pages_withholds_over_pixel_limit_with_notice() {
         size: webp.len() as u64,
         max_dim: Some(1000), force: false,
     };
-    let got = get_archive_pages(&archive, &cache, &[req], &|| false).unwrap();
+    let got = get_archive_pages(&archive, &cache, &[req], &|| false, false).unwrap();
     assert_eq!(got.len(), 1);
     assert!(got[0].path.is_none(), "oversize page withheld");
     assert_eq!(got[0].notice, Some("too_many_pixels"));
@@ -841,7 +841,7 @@ fn force_retry_reextracts_and_mislabeled_ext_corrected() {
         index: 0, entry: "001.jpg".into(),
         size: png.len() as u64, max_dim: None, force,
     };
-    let got = get_archive_pages(&archive, &cache, &[req(false)], &|| false).unwrap();
+    let got = get_archive_pages(&archive, &cache, &[req(false)], &|| false, false).unwrap();
     let served = got[0].path.clone().unwrap();
     assert!(served.to_string_lossy().ends_with(".png"),
         "mislabeled ext corrected: {served:?}");
@@ -850,7 +850,7 @@ fn force_retry_reextracts_and_mislabeled_ext_corrected() {
     let key = cache_key(&archive);
     let cached = page_cache_file(&cache, &key, 0, "001.jpg");
     fs::write(&cached, vec![0xEEu8; png.len()]).unwrap();
-    let got = get_archive_pages(&archive, &cache, &[req(true)], &|| false).unwrap();
+    let got = get_archive_pages(&archive, &cache, &[req(true)], &|| false, false).unwrap();
     let served = got[0].path.clone().unwrap();
     assert_eq!(fs::read(&served).unwrap(), png, "force re-extracts");
     let _ = fs::remove_dir_all(&dir);
@@ -1807,4 +1807,170 @@ fn admission_background_yields_to_queued_user() {
     bg.join().unwrap();
     user.join().unwrap();
     assert_eq!(*order.lock().unwrap(), vec!["user", "bg"]);
+}
+
+/* ---- slow removable media + camera DCIM (2026-12-27) ---- */
+
+#[test]
+fn slow_media_timeouts_and_gates() {
+    // Extraction stall budget assumes removable-media speed,
+    // not a local disk: 100MB declared gets minutes, and the
+    // budget stays bounded for absurd declarations.
+    assert!(extract_limits(10).timeout.as_secs() >= 120);
+    assert!(extract_limits(100 * 1024 * 1024).timeout.as_secs() >= 180);
+    assert!(extract_limits(u64::MAX / 2).timeout.as_secs() <= 1800);
+    // Listing budget scales with archive size.
+    assert_eq!(list_timeout_secs(0), 120);
+    assert!(list_timeout_secs(4 * 1024 * 1024 * 1024) > 600);
+    assert_eq!(list_timeout_secs(u64::MAX / 2), 900);
+    // 7z gate: background never takes the last slot and never
+    // jumps a queued user action.
+    let mut gate = SevenGateState::default();
+    gate.active = MAX_SEVEN_CHILDREN - SEVEN_USER_RESERVE;
+    assert!(!gate.admissible(true), "background leaves the user reserve");
+    assert!(gate.admissible(false), "user takes the reserved slot");
+    gate.active = 0;
+    gate.waiting_user = 1;
+    assert!(!gate.admissible(true), "background yields to queued user");
+    // Thumbnail decode charge: bounded both ways.
+    assert_eq!(thumb_decode_charge(1), 8_000_000);
+    assert_eq!(thumb_decode_charge(45_000_000), 45_000_000);
+    assert_eq!(
+        thumb_decode_charge(500_000_000),
+        THUMB_DECODE_PIXEL_BUDGET
+    );
+}
+
+#[test]
+fn dcim_nikon_zr_folder_streams_pages_on_demand() {
+    // Camera card shape: root/DCIM/100NC_ZR/DSC_xxxx.{NEF,JPG,HIF}
+    // plus the card-root marker file and a PRIVATE folder.
+    let root = tmp_dir("dcim-card");
+    let zr = root.join("DCIM").join("100NC_ZR");
+    fs::create_dir_all(&zr).unwrap();
+    fs::create_dir_all(root.join("PRIVATE")).unwrap();
+    fs::write(root.join("NIKON001.DSC"), b"NIKON").unwrap();
+    // DSC_0001: RAW+JPEG pair. NEF carries an embedded preview
+    // JPEG (scan-fallback shape: TIFF header + JPEG blob).
+    let preview = {
+        let img = image::RgbImage::from_pixel(1200, 800, image::Rgb([90, 60, 30]));
+        let mut buf = std::io::Cursor::new(Vec::new());
+        img.write_to(&mut buf, image::ImageFormat::Jpeg).unwrap();
+        buf.into_inner()
+    };
+    let mut nef = b"II*\0\x08\0\0\0".to_vec();
+    nef.extend_from_slice(&preview);
+    fs::write(zr.join("DSC_0001.NEF"), &nef).unwrap();
+    image::RgbImage::from_pixel(1200, 800, image::Rgb([90, 60, 30]))
+        .save(zr.join("DSC_0001.JPG"))
+        .unwrap();
+    // DSC_0002: HEIF only (Nikon .HIF). DSC_0003: big JPEG.
+    fs::write(zr.join("DSC_0002.HIF"), b"\0\0\0\x18ftypmif1\0\0\0\0mif1heic").unwrap();
+    image::RgbImage::from_pixel(3000, 2000, image::Rgb([30, 90, 60]))
+        .save(zr.join("DSC_0003.JPG"))
+        .unwrap();
+    assert!(is_image_name("DSC_0002.HIF") && is_heif_name("DSC_0002.HIF"));
+
+    // Root scan surfaces DCIM; DCIM scan surfaces 100NC_ZR.
+    let root_items = scan_folder(&root);
+    assert!(
+        root_items.iter().any(|i| i.name == "DCIM"),
+        "DCIM listed at card root: {:?}",
+        root_items.iter().map(|i| &i.name).collect::<Vec<_>>()
+    );
+    // DCIM with a single photo folder unwraps straight to its
+    // contents (no extra click through 100NC_ZR).
+    let dcim_items = scan_folder(&root.join("DCIM"));
+    assert!(
+        dcim_items.iter().any(|i| i.kind == "photo"),
+        "DCIM unwraps to 100NC_ZR contents: {:?}",
+        dcim_items.iter().map(|i| &i.name).collect::<Vec<_>>()
+    );
+    // Photo list inside 100NC_ZR: RAW item with paired JPEG.
+    let zr_items = scan_folder(&zr);
+    let photo = zr_items
+        .iter()
+        .find(|i| i.kind == "photo")
+        .expect("RAW photo item");
+    assert!(photo.paired_jpeg, "RAW+JPEG pair absorbed");
+
+    // Opening the folder streams: directory listing only, no
+    // RAW preview extraction up front, pair collapsed to one
+    // page, HEIF page present.
+    let cache = root.join("cache");
+    let item = file_item(&zr, "folder");
+    let book = open_book(&item, &cache, &|_| {}, &|| false).unwrap();
+    assert_eq!(book["streaming"], json!(true));
+    assert_eq!(book["photoBook"], json!(true));
+    let pages = book["pages"].as_array().unwrap();
+    assert_eq!(pages.len(), 3, "NEF pair + HIF + JPG: {pages:?}");
+    assert!(pages.iter().all(|p| p["path"].is_null()));
+    assert!(
+        !cache.join("raw").exists(),
+        "no preview extraction at open time"
+    );
+
+    let req = |index: usize, entry: &Path, max_dim: Option<u32>| PageRequest {
+        index,
+        entry: entry.to_string_lossy().into_owned(),
+        size: 0,
+        max_dim,
+        force: false,
+    };
+    // RAW display page: preview extracted on demand + downscaled
+    // into the local cache, never beside the original.
+    let got = get_archive_pages_nested(
+        &zr, &cache,
+        &[req(0, &zr.join("DSC_0001.NEF"), Some(512))],
+        None, &|| false, false,
+    ).unwrap();
+    let served = got[0].path.clone().expect("RAW page served");
+    assert!(served.starts_with(&cache), "served from cache: {served:?}");
+    assert!(image::image_dimensions(&served).unwrap().0 <= 512);
+    // Big JPEG display page: downscale copy in cache only.
+    let got = get_archive_pages_nested(
+        &zr, &cache,
+        &[req(2, &zr.join("DSC_0003.JPG"), Some(1024))],
+        None, &|| false, false,
+    ).unwrap();
+    let served = got[0].path.clone().expect("JPEG page served");
+    assert!(served.starts_with(&cache));
+    assert_eq!(image::image_dimensions(&served).unwrap(), (1024, 683));
+    assert!(
+        !zr.join("DSC_0003.d1024.jpg").exists(),
+        "display copy never written to the card"
+    );
+    // HEIF without a shell renderer (non-Windows test host):
+    // withheld with the unsupported-format reason, not served
+    // as undecodable bytes.
+    #[cfg(not(windows))]
+    {
+        let got = get_archive_pages_nested(
+            &zr, &cache,
+            &[req(1, &zr.join("DSC_0002.HIF"), Some(1024))],
+            None, &|| false, false,
+        ).unwrap();
+        assert!(got[0].path.is_none());
+        assert_eq!(got[0].notice, Some("unsupported_format"));
+    }
+    // Entries cannot escape the opened folder.
+    assert!(!loose_entry_allowed(&zr, &zr.join("../DSC_9999.JPG")));
+    assert!(loose_entry_allowed(&zr, &zr.join("DSC_0003.JPG")));
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn raw_heif_pair_collapses_to_one_page() {
+    let dir = tmp_dir("raw-heif-pair");
+    fs::write(dir.join("DSC_0004.NEF"), b"II*\0").unwrap();
+    fs::write(dir.join("DSC_0004.HIF"), b"\0\0\0\x18ftypmif1").unwrap();
+    let images = collect_images(&dir, false);
+    assert_eq!(images.len(), 1, "RAW+HEIF is one page");
+    assert!(is_raw_name(&images[0].name));
+    assert_eq!(
+        paired_jpeg(&dir.join("DSC_0004.NEF")),
+        Some(dir.join("DSC_0004.HIF")),
+        "HEIF companion found as the pair"
+    );
+    let _ = fs::remove_dir_all(&dir);
 }

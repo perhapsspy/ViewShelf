@@ -104,6 +104,12 @@ fn default_settings() -> Value {
         "pluginNoticePdfDismissed": false,
         "autoUpdateCheck": true,
         "convertDismissedPaths": [],
+        // LUT preview (page mode only): selected is
+        // "" | "preset:<id>" | "file:<path>".
+        "lutEnabled": false,
+        "lutSelected": "",
+        "lutStrength": 100,
+        "lutUserFiles": [],
     })
 }
 
@@ -491,7 +497,7 @@ fn ext_only(path: &str) -> String {
         ".zip", ".cbz", ".rar", ".cbr", ".7z", ".cb7", ".tar", ".cbt",
         ".tgz", ".txz", ".tbz2", ".tzst", ".gz", ".xz", ".bz2", ".zst",
         ".jpg", ".jpeg", ".png", ".webp", ".gif", ".avif", ".jxl",
-        ".bmp", ".jfif", ".tif", ".tiff",
+        ".bmp", ".jfif", ".tif", ".tiff", ".hif", ".heic", ".heif",
         ".epub", ".txt", ".docx", ".hwpx", ".pdf", ".doc", ".hwp",
     ];
     let name = path.rsplit(['/', '\\']).next().unwrap_or("");
@@ -982,6 +988,11 @@ fn save_settings(state: State<'_, AppState>, partial: Value) -> Value {
         if let Some(list) = dst.get_mut("recentFolders").and_then(|v| v.as_array_mut()) {
             list.retain(|p| p.as_str().map_or(false, |s| !s.is_empty() && s.len() <= 4096));
             list.truncate(12);
+        }
+        // Same bound for the user LUT list (paths only).
+        if let Some(list) = dst.get_mut("lutUserFiles").and_then(|v| v.as_array_mut()) {
+            list.retain(|p| p.as_str().map_or(false, |s| !s.is_empty() && s.len() <= 4096));
+            list.truncate(32);
         }
     }
     let remember = settings["rememberPasswords"].as_bool().unwrap_or(false);
@@ -1575,6 +1586,7 @@ async fn get_pages(
                 &requests,
                 nested_entry.as_deref(),
                 &*cancelled,
+                false,
             )
         })
     })
@@ -1587,6 +1599,17 @@ async fn get_pages(
             return Err(library::user_error(&e));
         }
     };
+    // Loose photo/folder pages serve originals from under the
+    // opened folder; when that folder is a drive root the asset
+    // grant is deliberately non-recursive, so grant each served
+    // file's own folder (bounded, one level) or originals under
+    // DCIM/100NC_ZR would not load. Cache paths are already in
+    // scope; allow_asset_path dedupes repeat spellings.
+    for result in &pages {
+        if let Some(path) = &result.path {
+            allow_asset_path(&app, path);
+        }
+    }
     Ok(json!(pages
         .into_iter()
         .map(|result| json!({
@@ -1692,8 +1715,25 @@ fn cancel_covers(state: State<'_, AppState>) -> u64 {
 /// thread (required by tauri-plugin-dialog) without competing with
 /// any worker pool. One dialog at a time: a second call while one
 /// is open returns None immediately instead of stacking modals.
+/// Extensions the file picker shows. Images belong here: a
+/// single image opens directly (resolve_target starts a photo
+/// book at that image), but the old archive-only filter hid
+/// every image in the picker, which read as "images cannot be
+/// opened". Keep in step with core::IMAGE_EXTS + ARCHIVE_EXTS
+/// + the text-book extensions.
+const OPEN_FILE_EXTS: &[&str] = &[
+    "jpg", "jpeg", "png", "webp", "gif", "avif", "bmp", "jfif", "tif", "tiff", "jxl", "hif",
+    "heic", "heif", "zip",
+    "cbz", "rar", "cbr", "7z", "cb7", "tar", "cbt", "tgz", "txz", "tbz2", "tzst", "epub", "txt",
+    "docx", "hwpx",
+];
+const OPEN_IMAGE_EXTS: &[&str] = &[
+    "jpg", "jpeg", "png", "webp", "gif", "avif", "bmp", "jfif", "tif", "tiff", "jxl", "hif",
+    "heic", "heif",
+];
+
 #[tauri::command]
-async fn open_dialog(app: AppHandle, kind: String) -> Option<String> {
+async fn open_dialog(app: AppHandle, kind: String, title: Option<String>) -> Option<String> {
     use std::sync::atomic::AtomicBool;
     use tauri_plugin_dialog::DialogExt;
     static DIALOG_OPEN: AtomicBool = AtomicBool::new(false);
@@ -1707,16 +1747,24 @@ async fn open_dialog(app: AppHandle, kind: String) -> Option<String> {
     let spawned = std::thread::Builder::new()
         .name("open-dialog".to_string())
         .spawn(move || {
+            // Title comes from the frontend (localized); cap it so
+            // a stray caller string cannot mint a huge window title.
+            let title = title
+                .map(|t| t.trim().chars().take(120).collect::<String>())
+                .filter(|t| !t.is_empty());
             let dialog = app.dialog().file();
+            let dialog = match title {
+                Some(title) => dialog.set_title(title),
+                None => dialog,
+            };
             let picked = if kind == "file" {
                 dialog
-                    .add_filter(
-                        "Archives",
-                        &[
-                            "zip", "cbz", "rar", "cbr", "7z", "cb7", "tar", "cbt", "tgz",
-                            "txz", "tbz2", "tzst", "epub", "txt", "docx", "hwpx",
-                        ],
-                    )
+                    .add_filter("ViewShelf", OPEN_FILE_EXTS)
+                    .add_filter("Images", OPEN_IMAGE_EXTS)
+                    .blocking_pick_file()
+            } else if kind == "lut" {
+                dialog
+                    .add_filter("LUT", &["cube"])
                     .blocking_pick_file()
             } else {
                 dialog.blocking_pick_folder()
@@ -1732,6 +1780,48 @@ async fn open_dialog(app: AppHandle, kind: String) -> Option<String> {
         return None;
     }
     rx.recv().await.flatten()
+}
+
+/// LUT preview: read one user-picked .cube file as text for the
+/// frontend parser. Extension and size are bounded here (a 64^3
+/// table is ~8 MB of text; 24 MB leaves generous headroom) and the
+/// path is never logged. Preview only — nothing is written back.
+const LUT_FILE_MAX_BYTES: u64 = 24 * 1024 * 1024;
+
+fn read_lut_file_at(path: &Path) -> Result<String, String> {
+    let is_cube = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .map_or(false, |e| e.eq_ignore_ascii_case("cube"));
+    if !is_cube {
+        return Err("LUT_PARSE: not a .cube file".to_string());
+    }
+    let meta = fs::metadata(path).map_err(|_| "LUT_PARSE: unreadable".to_string())?;
+    if !meta.is_file() {
+        return Err("LUT_PARSE: not a file".to_string());
+    }
+    if meta.len() > LUT_FILE_MAX_BYTES {
+        return Err("LUT_TOO_LARGE: file".to_string());
+    }
+    let bytes = fs::read(path).map_err(|_| "LUT_PARSE: unreadable".to_string())?;
+    if bytes.len() as u64 > LUT_FILE_MAX_BYTES {
+        return Err("LUT_TOO_LARGE: file".to_string());
+    }
+    // .cube is ASCII; lossy conversion keeps a stray byte in a
+    // TITLE/comment from rejecting an otherwise valid table.
+    Ok(String::from_utf8_lossy(&bytes).into_owned())
+}
+
+#[tauri::command]
+async fn read_lut_file(path: String) -> Result<String, String> {
+    if !valid_path_arg(&path) {
+        return Err("LUT_PARSE: bad path".to_string());
+    }
+    tauri::async_runtime::spawn_blocking(move || {
+        read_lut_file_at(Path::new(&path))
+    })
+    .await
+    .map_err(|_| "LUT_PARSE: unreadable".to_string())?
 }
 
 /// Archive entry list (name/size/isDir/encrypted) without
@@ -1887,7 +1977,10 @@ async fn get_page_thumb(
                     index,
                     entry,
                     size: size.unwrap_or(0),
-                    max_dim: None, force: false,
+                    // Display-bounded: a HEIF page renders via
+                    // the shell provider and a huge page never
+                    // decodes full-size just for a drawer thumb.
+                    max_dim: Some(640), force: false,
                 }),
                 _ => None,
             };
@@ -2337,6 +2430,7 @@ fn main() {
             refresh_cover,
             cancel_covers,
             open_dialog,
+            read_lut_file,
             list_archive_entries,
             toggle_fullscreen,
             register_context_menu,
@@ -2598,6 +2692,48 @@ mod rename_migration_tests {
         assert_eq!(root, temp.join("viewshelf-cache"));
         assert!(temp.join("comic-viewer-cache").exists());
         let _ = fs::remove_dir_all(&temp);
+    }
+
+    #[test]
+    fn open_file_filter_includes_images() {
+        // The file picker must show every image type the app
+        // opens directly, not just archives/books.
+        for ext in crate::core::IMAGE_EXTS {
+            let bare = ext.trim_start_matches('.');
+            assert!(OPEN_FILE_EXTS.contains(&bare), "missing image ext {bare}");
+            assert!(OPEN_IMAGE_EXTS.contains(&bare), "missing image ext {bare}");
+        }
+        for ext in crate::core::ARCHIVE_EXTS {
+            let bare = ext.trim_start_matches('.');
+            assert!(OPEN_FILE_EXTS.contains(&bare), "missing archive ext {bare}");
+        }
+        for ext in ["epub", "txt", "docx", "hwpx"] {
+            assert!(OPEN_FILE_EXTS.contains(&ext), "missing book ext {ext}");
+        }
+    }
+
+    #[test]
+    fn read_lut_file_bounds_extension_and_size() {
+        let dir = temp_dir("lut-file");
+        let cube = dir.join("따뜻함.cube");
+        fs::write(&cube, "LUT_3D_SIZE 2\n0 0 0\n").unwrap();
+        assert!(read_lut_file_at(&cube).unwrap().contains("LUT_3D_SIZE"));
+        let upper = dir.join("UPPER.CUBE");
+        fs::write(&upper, "LUT_1D_SIZE 2\n").unwrap();
+        assert!(read_lut_file_at(&upper).is_ok());
+        let not_cube = dir.join("photo.jpg");
+        fs::write(&not_cube, "LUT_3D_SIZE 2\n").unwrap();
+        assert!(read_lut_file_at(&not_cube)
+            .unwrap_err()
+            .starts_with("LUT_PARSE"));
+        assert!(read_lut_file_at(&dir.join("missing.cube"))
+            .unwrap_err()
+            .starts_with("LUT_PARSE"));
+        let defaults = default_settings();
+        assert_eq!(defaults["lutEnabled"], json!(false));
+        assert_eq!(defaults["lutStrength"], json!(100));
+        assert_eq!(defaults["lutUserFiles"], json!([]));
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]

@@ -149,9 +149,9 @@ select option { color: #111; }
    every edge (justify-content:center would clip the left/top).
    Spread: outer auto margins center the pair as a unit. */
 #bookStage.fit-original img, #bookStage.fit-original .page-placeholder { margin-top: auto; margin-bottom: auto; flex: none; }
-#bookStage.fit-original img:only-child, #bookStage.fit-original .page-placeholder:only-child { margin-left: auto; margin-right: auto; }
-#bookStage.fit-original.spread img:first-child { margin-left: auto; }
-#bookStage.fit-original.spread img:last-child { margin-right: auto; }
+#bookStage.fit-original img:only-of-type, #bookStage.fit-original .page-placeholder:only-child { margin-left: auto; margin-right: auto; }
+#bookStage.fit-original.spread img:first-of-type { margin-left: auto; }
+#bookStage.fit-original.spread img:last-of-type { margin-right: auto; }
 #webtoonStage {
   position: absolute; inset: 0; overflow-y: auto; overflow-x: hidden;
   display: flex; flex-direction: column; align-items: center;
@@ -623,6 +623,10 @@ body.selection-mode .lib-item { cursor: pointer; }
 .bar-menu-item:hover { background: var(--hover-strong); }
 .bar-menu-item[aria-pressed="true"] { color: var(--accent); font-weight: 600; }
 .bar-menu-item[aria-pressed="true"]::after { content: '✓'; margin-left: auto; }
+.bar-menu-shortcut { margin-left: auto; padding-left: 18px; color: var(--dim); font-size: 12px; }
+/* Open menu hangs from the left side of the bar: align left so
+   it cannot spill off the window edge like the right-side menus. */
+#libOpenMenu { left: 0; right: auto; }
 #basisSortMenu .segmented { justify-content: flex-start; padding: 0 4px; }
 #basisSortMenu select { margin: 0 4px 4px; }
 
@@ -646,8 +650,22 @@ body.selection-mode .lib-item { cursor: pointer; }
 }
 .book-setting-row input[type="range"] { flex: 1; min-width: 90px; }
 #bookSettingsResetAll:disabled { opacity: 0.4; cursor: default; }
-#readerMoreBtn.has-override { position: relative; }
-#readerMoreBtn.has-override::after {
+/* LUT preview: menu controls + WebGL overlay canvas. The overlay
+   sits exactly over the page img (same box, copied trim
+   clip/transform) and takes the same CSS correction filter, so
+   brightness/contrast/gamma apply after the LUT. Page mode only;
+   scroll mode never gets overlays. */
+#lutSelect { margin: 2px 10px 4px; max-width: calc(100% - 20px); }
+.lut-actions { cursor: default; }
+.lut-actions .bar-btn { padding: 4px 8px; font-size: 13px; }
+.lut-actions .bar-btn:disabled { opacity: 0.4; cursor: default; }
+.lut-scope { padding: 0 10px 6px; font-size: 11px; white-space: nowrap; }
+#bookStage canvas.lut-overlay {
+  position: absolute; pointer-events: none;
+  filter: var(--page-filter, none);
+}
+#readerMoreBtn.has-override, #readerMoreBtn.has-lut { position: relative; }
+#readerMoreBtn.has-override::after, #readerMoreBtn.has-lut::after {
   content: ''; position: absolute; top: 5px; right: 5px;
   width: 6px; height: 6px; border-radius: 50%; background: var(--accent);
 }

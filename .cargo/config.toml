@@ -1,0 +1,10 @@
+# Bundled SQLite (rusqlite "bundled") is compiled by
+# libsqlite3-sys with FTS3/FTS5, RTREE, DBSTAT, JSON, SOUNDEX and
+# loadable extensions enabled. ViewShelf's schema/queries use none
+# of them (plain tables + PRAGMAs in src-tauri/src/db.rs), so strip
+# them back out: -U undoes libsqlite3-sys' -D enables (appended
+# after them), OMIT_* drops JSON/load-extension outright.
+# If a future feature needs one of these, remove it here first.
+# An explicit LIBSQLITE3_FLAGS in the environment overrides this.
+[env]
+LIBSQLITE3_FLAGS = "-USQLITE_ENABLE_FTS3 -USQLITE_ENABLE_FTS3_PARENTHESIS -USQLITE_ENABLE_FTS5 -USQLITE_ENABLE_RTREE -USQLITE_ENABLE_DBSTAT_VTAB -USQLITE_SOUNDEX -USQLITE_ENABLE_LOAD_EXTENSION SQLITE_OMIT_JSON SQLITE_OMIT_LOAD_EXTENSION"
