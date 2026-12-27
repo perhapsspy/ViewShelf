@@ -43,9 +43,9 @@ jobs:
           wait
 
   build:
-  # PRs get the fast test job only; the Windows build is for
-  # main pushes, release tags, and manual dispatch.
-  if: github.event_name != 'pull_request'
+      # PRs get the fast test job only; the Windows build is for
+      # main pushes, release tags, and manual dispatch.
+      if: github.event_name != 'pull_request'
     runs-on: windows-latest
     timeout-minutes: 60
     permissions:
