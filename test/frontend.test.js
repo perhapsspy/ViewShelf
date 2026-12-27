@@ -2432,6 +2432,14 @@ console.log('frontend.test.js: v1.6.0 backend index tests passed');
   assert.ok(workflow.includes('scripts/fetch_libraw.py')
     && workflow.includes('scripts/build_libraw.py'),
     'CI fetches and builds LibRaw');
+  const librawBuilder = readText(
+    path.join(root, 'scripts/build_libraw.py'), 'utf8');
+  assert.ok(librawBuilder.includes('find_vcvars')
+    && librawBuilder.includes('vswhere')
+    && librawBuilder.includes('mkstemp')
+    && !librawBuilder.includes('["cmd", "/c", bat]'),
+    'LibRaw build finds vcvars dynamically and runs it via a .bat '
+    + 'file, not a re-quoted cmd /c string (v2.9.0 CI failure)');
   const packager = readText(
     path.join(root, 'scripts/package_plugins.py'), 'utf8');
   assert.ok(packager.includes('libraw.dll')

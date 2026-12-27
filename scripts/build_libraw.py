@@ -19,7 +19,7 @@ Idempotent when vendor/libraw/libraw.dll already exists
 DLL and exports the C API entry points the plugin resolves.
 """
 import argparse, concurrent.futures, glob, os, shutil, struct
-import subprocess, sys
+import subprocess, sys, tempfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 VERSION = "0.22.3"
@@ -35,6 +35,51 @@ def ensure_source():
     return subprocess.call([sys.executable, fetch]) == 0
 
 
+def find_vcvars():
+    """Locate vcvars64.bat without assuming a VS version/edition.
+
+    vswhere first (any product carrying the VC x64 tools), then a
+    glob over the standard install roots as a fallback. The
+    windows-latest image moves between VS releases (2022/17,
+    2026/18, Enterprise/Community), so no path is hardcoded.
+    """
+    roots = []
+    vswhere = os.path.join(
+        os.environ.get("ProgramFiles(x86)", r"C:\Program Files (x86)"),
+        "Microsoft Visual Studio", "Installer", "vswhere.exe")
+    if os.path.isfile(vswhere):
+        for extra in (["-requires",
+                       "Microsoft.VisualStudio.Component.VC.Tools.x86.x64"],
+                      []):
+            try:
+                out = subprocess.check_output(
+                    [vswhere, "-latest", "-products", "*"] + extra +
+                    ["-property", "installationPath"],
+                    text=True, stderr=subprocess.DEVNULL)
+            except (OSError, subprocess.CalledProcessError):
+                continue
+            roots += [line.strip() for line in out.splitlines()
+                      if line.strip()]
+    for root in roots:
+        cand = os.path.join(root, "VC", "Auxiliary", "Build",
+                            "vcvars64.bat")
+        if os.path.isfile(cand):
+            return cand
+    patterns = []
+    for env in ("ProgramFiles", "ProgramFiles(x86)"):
+        base = os.environ.get(env)
+        if base:
+            patterns.append(os.path.join(
+                base, "Microsoft Visual Studio", "*", "*",
+                "VC", "Auxiliary", "Build", "vcvars64.bat"))
+    # Newest version first; edition name breaks ties.
+    for cand in sorted((p for pat in patterns for p in glob.glob(pat)),
+                       reverse=True):
+        if os.path.isfile(cand):
+            return cand
+    return None
+
+
 def build_windows():
     makefile = os.path.join(SRC_DIR, "Makefile.msvc")
     with open(makefile, encoding="utf-8", errors="replace") as f:
@@ -47,27 +92,37 @@ def build_windows():
     if shutil.which("cl") and shutil.which("nmake"):
         rc = subprocess.call(cmd, cwd=SRC_DIR)
     else:
-        vswhere = os.path.join(
-            os.environ.get("ProgramFiles(x86)", r"C:\Program Files (x86)"),
-            "Microsoft Visual Studio", "Installer", "vswhere.exe")
-        vcvars = None
-        if os.path.isfile(vswhere):
-            out = subprocess.check_output(
-                [vswhere, "-latest", "-products", "*",
-                 "-requires", "Microsoft.VisualStudio.Component.VC.Tools.x86.x64",
-                 "-property", "installationPath"], text=True).strip()
-            cand = os.path.join(out, "VC", "Auxiliary", "Build",
-                                "vcvars64.bat")
-            if os.path.isfile(cand):
-                vcvars = cand
+        vcvars = find_vcvars()
         if not vcvars:
             print("vcvars64.bat not found; run from a VS dev prompt",
                   file=sys.stderr)
             return 1
-        bat = (f'call "{vcvars}" >nul && '
-               f'cd /d "{SRC_DIR}" && '
-               "nmake -f Makefile.msvc bin\\libraw.dll")
-        rc = subprocess.call(["cmd", "/c", bat])
+        # Run through a real .bat file. Passing a command string
+        # with embedded quotes to cmd /c via an argv list gets
+        # re-quoted by list2cmdline, and cmd then reports the
+        # vcvars path (spaces and all) as "not recognized" --
+        # exactly the windows-latest CI failure on v2.9.0.
+        script = "\r\n".join([
+            "@echo off",
+            f'call "{vcvars}" >nul',
+            "if errorlevel 1 exit /b %errorlevel%",
+            f'cd /d "{SRC_DIR}"',
+            "nmake -f Makefile.msvc bin\\libraw.dll",
+            "exit /b %errorlevel%",
+            "",
+        ])
+        fd, bat_path = tempfile.mkstemp(suffix=".bat",
+                                        prefix="viewshelf-libraw-")
+        try:
+            with os.fdopen(fd, "w", encoding="ascii",
+                           errors="replace") as f:
+                f.write(script)
+            rc = subprocess.call(["cmd", "/c", bat_path])
+        finally:
+            try:
+                os.unlink(bat_path)
+            except OSError:
+                pass
     if rc != 0:
         return rc
     built = os.path.join(SRC_DIR, "bin", "libraw.dll")
