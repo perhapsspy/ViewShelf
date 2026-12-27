@@ -46,108 +46,108 @@ jobs:
       # PRs get the fast test job only; the Windows build is for
       # main pushes, release tags, and manual dispatch.
       if: github.event_name != 'pull_request'
-    runs-on: windows-latest
-    timeout-minutes: 60
-    permissions:
-      # write is only exercised by the release step on tag pushes
-      contents: write
-    env:
-      IS_TAG: ${{ startsWith(github.ref, 'refs/tags/v') }}
-    steps:
-      - uses: actions/checkout@v4
-
-      # Python is preinstalled on windows-latest; setup-python only
-      # adds latency here.
-      - name: Restore vendor 7-Zip + icons
-        id: vendor-cache
-        uses: actions/cache@v4
-        with:
-          path: |
-            vendor/7z.exe
-            vendor/7z.dll
-            src-tauri/icons
-            src/icon.png
-          key: vendor-icons-${{ hashFiles('scripts/fetch_vendor.py', 'scripts/make_icon.py') }}
-
-      - name: Fetch embedded 7-Zip (pinned + hash-verified)
-        if: steps.vendor-cache.outputs.cache-hit != 'true'
-        run: python scripts/fetch_vendor.py
-
-      - name: Generate icons
-        if: steps.vendor-cache.outputs.cache-hit != 'true'
-        run: |
-          pip install --quiet pillow
-          python scripts/make_icon.py
-
-      # Host triple on windows-latest is already x86_64-pc-windows-msvc,
-      # so no extra target install.
-      - uses: dtolnay/rust-toolchain@stable
-
-      - uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: src-tauri
-          # Separate caches per profile so ci/release builds do not
-          # evict each other's artifacts.
-          shared-key: ${{ startsWith(github.ref, 'refs/tags/v') && 'release' || 'ci' }}
-          cache-on-failure: true
-
-      - name: Build (locked)
-        working-directory: src-tauri
-        shell: bash
-        run: |
-          if [ "$IS_TAG" = "true" ]; then
-            cargo build --release --locked
-          else
-            cargo build --profile ci --locked
-          fi
-
-      # Plugins (v2.8.0): RAW develop + PDF (pdfium) DLLs, packaged
-      # as separate release assets with a hash manifest the app's
-      # in-app downloader verifies. Built on every run so plugin
-      # breakage surfaces before a tag; pdfium is pinned+verified.
-      - name: Fetch pdfium (pinned + hash-verified)
-        run: python scripts/fetch_pdfium.py
-
-      - name: Build plugins
-        shell: bash
-        # Static CRT (v2.8.4): plugin DLLs must not depend on a
-        # separately installed VCRUNTIME140.dll.
-        env:
-          RUSTFLAGS: -C target-feature=+crt-static
-        run: |
-          cargo build --release --manifest-path plugins-src/raw/Cargo.toml
-          cargo build --release --manifest-path plugins-src/pdf/Cargo.toml
-
-      - name: Package plugin zips + manifest
-        run: python scripts/package_plugins.py
-
-      - name: Package portable zip
-        shell: bash
-        run: |
-          if [ "$IS_TAG" = "true" ]; then
-            python scripts/release.py --exe src-tauri/target/release/viewshelf.exe
-          else
-            python scripts/release.py --exe src-tauri/target/ci/viewshelf.exe
-          fi
-
-      - uses: actions/upload-artifact@v4
-        with:
-          name: viewshelf-portable
-          path: |
-            releases/viewshelf-portable-*.zip
-            releases/viewshelf-plugin-*.zip
-            releases/viewshelf-plugins.json
-            releases/viewshelf-update.json
-          if-no-files-found: error
-          compression-level: 0 # zip is already compressed
-
-      - name: Publish GitHub release
-        if: startsWith(github.ref, 'refs/tags/v')
-        uses: softprops/action-gh-release@v2
-        with:
-          files: |
-            releases/viewshelf-portable-*.zip
-            releases/viewshelf-plugin-*.zip
-            releases/viewshelf-plugins.json
-            releases/viewshelf-update.json
-          generate_release_notes: true
+      runs-on: windows-latest
+      timeout-minutes: 60
+      permissions:
+        # write is only exercised by the release step on tag pushes
+        contents: write
+      env:
+        IS_TAG: ${{ startsWith(github.ref, 'refs/tags/v') }}
+      steps:
+        - uses: actions/checkout@v4
+  
+        # Python is preinstalled on windows-latest; setup-python only
+        # adds latency here.
+        - name: Restore vendor 7-Zip + icons
+          id: vendor-cache
+          uses: actions/cache@v4
+          with:
+            path: |
+              vendor/7z.exe
+              vendor/7z.dll
+              src-tauri/icons
+              src/icon.png
+            key: vendor-icons-${{ hashFiles('scripts/fetch_vendor.py', 'scripts/make_icon.py') }}
+  
+        - name: Fetch embedded 7-Zip (pinned + hash-verified)
+          if: steps.vendor-cache.outputs.cache-hit != 'true'
+          run: python scripts/fetch_vendor.py
+  
+        - name: Generate icons
+          if: steps.vendor-cache.outputs.cache-hit != 'true'
+          run: |
+            pip install --quiet pillow
+            python scripts/make_icon.py
+  
+        # Host triple on windows-latest is already x86_64-pc-windows-msvc,
+        # so no extra target install.
+        - uses: dtolnay/rust-toolchain@stable
+  
+        - uses: Swatinem/rust-cache@v2
+          with:
+            workspaces: src-tauri
+            # Separate caches per profile so ci/release builds do not
+            # evict each other's artifacts.
+            shared-key: ${{ startsWith(github.ref, 'refs/tags/v') && 'release' || 'ci' }}
+            cache-on-failure: true
+  
+        - name: Build (locked)
+          working-directory: src-tauri
+          shell: bash
+          run: |
+            if [ "$IS_TAG" = "true" ]; then
+              cargo build --release --locked
+            else
+              cargo build --profile ci --locked
+            fi
+  
+        # Plugins (v2.8.0): RAW develop + PDF (pdfium) DLLs, packaged
+        # as separate release assets with a hash manifest the app's
+        # in-app downloader verifies. Built on every run so plugin
+        # breakage surfaces before a tag; pdfium is pinned+verified.
+        - name: Fetch pdfium (pinned + hash-verified)
+          run: python scripts/fetch_pdfium.py
+  
+        - name: Build plugins
+          shell: bash
+          # Static CRT (v2.8.4): plugin DLLs must not depend on a
+          # separately installed VCRUNTIME140.dll.
+          env:
+            RUSTFLAGS: -C target-feature=+crt-static
+          run: |
+            cargo build --release --manifest-path plugins-src/raw/Cargo.toml
+            cargo build --release --manifest-path plugins-src/pdf/Cargo.toml
+  
+        - name: Package plugin zips + manifest
+          run: python scripts/package_plugins.py
+  
+        - name: Package portable zip
+          shell: bash
+          run: |
+            if [ "$IS_TAG" = "true" ]; then
+              python scripts/release.py --exe src-tauri/target/release/viewshelf.exe
+            else
+              python scripts/release.py --exe src-tauri/target/ci/viewshelf.exe
+            fi
+  
+        - uses: actions/upload-artifact@v4
+          with:
+            name: viewshelf-portable
+            path: |
+              releases/viewshelf-portable-*.zip
+              releases/viewshelf-plugin-*.zip
+              releases/viewshelf-plugins.json
+              releases/viewshelf-update.json
+            if-no-files-found: error
+            compression-level: 0 # zip is already compressed
+  
+        - name: Publish GitHub release
+          if: startsWith(github.ref, 'refs/tags/v')
+          uses: softprops/action-gh-release@v2
+          with:
+            files: |
+              releases/viewshelf-portable-*.zip
+              releases/viewshelf-plugin-*.zip
+              releases/viewshelf-plugins.json
+              releases/viewshelf-update.json
+            generate_release_notes: true
