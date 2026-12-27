@@ -8,7 +8,7 @@
 
 Browse archives and folders like books on a shelf, then read page by page or as a vertical scroll.
 
-![ViewShelf library and reader preview](docs/preview.png)
+![ViewShelf library and reader preview](docs/preview.en.png)
 
 **[⬇ Download the latest release](https://github.com/perhapsspy/ViewShelf/releases/latest)** · [Manual](docs/MANUAL.md) · [FAQ](docs/FAQ.md)
 
