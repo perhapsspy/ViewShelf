@@ -1,10 +1,11 @@
 # RAW/PDF 플러그인 기획
 
-상태: v2.8.0 구현 완료 (2026-12-27). 아래 기획 대비 차이:
-- RAW 현상 플러그인은 LibRaw가 아니라 자체 구현. 비압축 TIFF/DNG
-  Bayer 현상(블랙/화이트 레벨, AsShotNeutral 화이트밸런스,
-  bilinear 디모자이크, 감마) + 압축 RAW는 최대 내장 미리보기 폴백.
-  LibRaw급 전 기종 현상은 후속 과제이며 좁은 ABI라 본체 변경 없이 교체 가능
+상태: v2.8.0 구현 완료 (2026-12-27), v2.9.0에서 RAW 현상을
+LibRaw 0.22.3으로 교체 (2026-12-27). 아래 기획 대비 차이:
+- RAW 현상 플러그인은 LibRaw 동적 로드(libraw.dll 동봉 zip,
+  LGPL-2.1 고지 포함). 카메라별 색상 매트릭스와 촬영 시
+  화이트밸런스 반영. 자체 TIFF/DNG 현상과 내장 미리보기는
+  libraw.dll 부재/거부 시 폴백으로 유지
 - PDF 플러그인은 pdfium 동적 로드 DLL + pdfium.dll 동봉 zip
 - 다운로드 자산: viewshelf-plugin-raw.zip / viewshelf-plugin-pdf.zip /
   viewshelf-plugins.json ({"plugins": {kind: {version, zipSha256,

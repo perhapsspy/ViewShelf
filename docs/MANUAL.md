@@ -325,9 +325,11 @@ back/forward buttons turn pages (Shift: previous/next volume).
   loaded needs an app restart, which settings indicate. A
   `.sha256` file beside a DLL makes the app refuse to load it
   on hash mismatch.
-- The RAW plugin develops uncompressed TIFF/DNG sensor data;
-  compressed RAW (CR2/NEF/ARW, …) falls back to the largest
-  embedded preview.
+- The RAW plugin develops through LibRaw: maker formats
+  (CR2/CR3/NEF/ARW/ORF/RW2/PEF/RAF/SRW/DNG, …) with per-camera
+  color matrices and the as-shot white balance. The plugin zip
+  carries `libraw.dll` plus its LGPL license text. Files LibRaw
+  refuses fall back to the embedded preview.
 
 ## 6. Settings
 

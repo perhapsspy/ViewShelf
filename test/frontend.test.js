@@ -238,7 +238,7 @@ for (const file of moduleFiles) {
   const lines = readText(path.join(root, 'src/js', file), 'utf8')
     .split('\n').length;
   // i18n.js is string tables; it grows with every UI string.
-  const cap = file === 'i18n.js' ? 1300 : 900; // v2.8.0 culling/plugin strings
+  const cap = file === 'i18n.js' ? 1310 : 900; // v2.8.0 culling/plugin, v2.9.0 LibRaw notice
   assert.ok(lines <= cap, `${file} under ${cap} lines (${lines})`);
 }
 assert.ok(app.includes('virtualWindow('), 'library window math used');
@@ -2165,6 +2165,8 @@ console.log('frontend.test.js: v1.6.0 backend index tests passed');
   assert.ok(workflow.includes('viewshelf-plugin-*.zip')
     && workflow.includes('viewshelf-plugins.json'),
     'CI attaches plugin assets');
+  assert.ok(workflow.includes("if: github.event_name != 'pull_request'"),
+    'PRs run fast tests only, Windows build on main/tag/dispatch');
   console.log('frontend.test.js: v2.8.0 culling/plugin checks passed');
 }
 
@@ -2377,4 +2379,64 @@ console.log('frontend.test.js: v1.6.0 backend index tests passed');
   assert.ok(read('src/js/library.js').includes('openVideo'), 'video opens default player');
   assert.ok(read('src/js/library-cell.js').includes('video-badge'), 'video badge/icon fallback');
   console.log('frontend.test.js: video checks passed');
+}
+
+// Release process guards (2026-12-27): workflow YAML must parse and
+// the release body must come from docs/releases/<tag>.md, never from
+// generate_release_notes (which overwrote hand-written notes).
+{
+  const { execFileSync } = require('child_process');
+  const workflowPath = path.join(root, '.github/workflows/build.yml');
+  const workflow = readText(workflowPath, 'utf8');
+  assert.ok(!workflow.includes('generate_release_notes: true'),
+    'release notes are not auto-generated over hand-written notes');
+  assert.ok(workflow.includes('body_path: releases/notes.md')
+    && workflow.includes('docs/releases/${GITHUB_REF_NAME}.md'),
+    'release body comes from docs/releases/<tag>.md');
+  // Indentation sanity: no tabs, every indent a multiple of 2.
+  for (const [i, line] of workflow.split('\n').entries()) {
+    assert.ok(!line.includes('\t'), `workflow tab at line ${i + 1}`);
+    const indent = line.match(/^ */)[0].length;
+    if (line.trim()) assert.strictEqual(indent % 2, 0,
+      `workflow odd indent at line ${i + 1}`);
+  }
+  // Real YAML parse when python3+pyyaml is available (local + CI
+  // ubuntu both have python3; pyyaml absence skips, not fails).
+  try {
+    execFileSync('python3', ['-c',
+      'import yaml,sys; yaml.safe_load(open(sys.argv[1]))', workflowPath],
+      { stdio: 'pipe' });
+  } catch (e) {
+    const out = String(e.stderr || '');
+    assert.ok(out.includes('No module named'),
+      `workflow YAML must parse: ${out}`);
+  }
+  console.log('frontend.test.js: release process checks passed');
+
+// v2.9.0 LibRaw guards: RAW plugin loads libraw.dll dynamically,
+// the core treats it as the raw plugin's sibling dependency, and
+// CI fetches/builds/packages it with the LGPL text.
+{
+  const rawPlugin = readText(path.join(root, 'plugins-src/raw/src/lib.rs'), 'utf8');
+  assert.ok(rawPlugin.includes('libraw.dll')
+    && rawPlugin.includes('libraw_open_wfile')
+    && rawPlugin.includes('libraw_dcraw_make_mem_image'),
+    'raw plugin develops through LibRaw (wide path for Korean names)');
+  const corePlugin = readText(
+    path.join(root, 'src-tauri/src/library/plugin.rs'), 'utf8');
+  assert.ok(corePlugin.includes('plugin_dependency_name')
+    && corePlugin.includes('"raw" => Some("libraw.dll")'),
+    'core knows libraw.dll is the raw plugin dependency');
+  const workflow = readText(
+    path.join(root, '.github/workflows/build.yml'), 'utf8');
+  assert.ok(workflow.includes('scripts/fetch_libraw.py')
+    && workflow.includes('scripts/build_libraw.py'),
+    'CI fetches and builds LibRaw');
+  const packager = readText(
+    path.join(root, 'scripts/package_plugins.py'), 'utf8');
+  assert.ok(packager.includes('libraw.dll')
+    && packager.includes('LICENSE-LibRaw.txt'),
+    'raw plugin zip carries libraw.dll + LGPL text');
+  console.log('frontend.test.js: v2.9.0 LibRaw checks passed');
+}
 }
