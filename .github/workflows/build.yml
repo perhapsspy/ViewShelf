@@ -103,28 +103,38 @@ jobs:
 
       # Plugins (v2.8.0): RAW develop + PDF (pdfium) DLLs, packaged
       # as separate release assets with a hash manifest the app's
-      # in-app downloader verifies. Built on every run so plugin
-      # breakage surfaces before a tag; pdfium is pinned+verified.
+      # in-app downloader verifies. The plugin ABI is stable, so
+      # built DLLs are cached keyed by plugin source + fetch/build
+      # scripts: unchanged plugins skip the LibRaw/pdfium fetch and
+      # the cargo builds entirely. Packaging still runs every time
+      # (cheap, and the manifest carries the core version), so
+      # every release attaches fresh plugin zips + manifest.
       # RAW develop is LibRaw (v2.9.0): pinned source tarball,
       # built here with a static CRT, shipped as libraw.dll
       # beside the plugin DLL with its LGPL text.
-      - name: Restore libraw.dll cache
-        id: libraw-cache
+      - name: Restore plugin DLL cache
+        id: plugin-cache
         uses: actions/cache@v4
         with:
-          path: vendor/libraw
-          key: libraw-${{ hashFiles('scripts/fetch_libraw.py', 'scripts/build_libraw.py') }}
+          path: |
+            plugins-src/raw/target/release/viewshelf_raw.dll
+            plugins-src/pdf/target/release/viewshelf_pdf.dll
+            vendor/libraw
+            vendor/pdfium
+          key: plugins-${{ hashFiles('plugins-src/raw/src/**', 'plugins-src/raw/Cargo.toml', 'plugins-src/raw/Cargo.lock', 'plugins-src/pdf/src/**', 'plugins-src/pdf/Cargo.toml', 'plugins-src/pdf/Cargo.lock', 'scripts/fetch_libraw.py', 'scripts/build_libraw.py', 'scripts/fetch_pdfium.py', '.github/workflows/build.yml') }}
 
       - name: Fetch + build LibRaw (pinned + hash-verified)
-        if: steps.libraw-cache.outputs.cache-hit != 'true'
+        if: steps.plugin-cache.outputs.cache-hit != 'true'
         run: |
           python scripts/fetch_libraw.py
           python scripts/build_libraw.py
 
       - name: Fetch pdfium (pinned + hash-verified)
+        if: steps.plugin-cache.outputs.cache-hit != 'true'
         run: python scripts/fetch_pdfium.py
 
       - name: Build plugins
+        if: steps.plugin-cache.outputs.cache-hit != 'true'
         shell: bash
         # Static CRT (v2.8.4): plugin DLLs must not depend on a
         # separately installed VCRUNTIME140.dll.
