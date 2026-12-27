@@ -11,7 +11,7 @@ import { createLibItemEl } from './library-cell.js'; import { applyLibraryThumbS
 import { jumpToIndexGroup, registerIndexRailContext, updateIndexRail, updateRailActive } from './index-rail.js';
 import { duplicateMap, setDuplicatesOnly, libraryBasis, libraryOrder, searchMatcher, sortedItems } from './library-sort.js';
 import { cancelPendingLibrarySearch, registerSearchContext, setLibrarySearch } from './library-search.js';
-import { ensureLibraryCursor, registerCursorContext } from './library-cursor.js'; import { resetCullFilter } from './culling.js'; import { folderOpenMode, syncFolderModeBtns } from './folder-mode.js'; export { toggleFolderMode } from './folder-mode.js';
+import { ensureLibraryCursor, registerCursorContext } from './library-cursor.js'; import { resetCullFilter } from './culling.js'; import { folderOpenMode, isSelfImagesItem, syncFolderModeBtns } from './folder-mode.js'; export { toggleFolderMode } from './folder-mode.js';
 export { ensureLibraryCursor } from './library-cursor.js'; export { cancelPendingLibrarySearch, flushPendingLibrarySearch, setLibrarySearch, SEARCH_DEBOUNCE_MS, SEARCH_MAX_LENGTH } from './library-search.js';
 export { libraryBasis, libraryOrder, matchesSearch, sortedItems } from './library-sort.js'; export { jumpToIndexGroup, updateIndexRail } from './index-rail.js';
 export { applyLibraryThumbSize, setLibraryThumbSize } from './library-thumb-size.js'; // </imports>
@@ -747,7 +747,7 @@ export function openLibraryItem(item, opts = {}) {
     return Promise.resolve(); }
   if (item.kind === 'container' || item.kind === 'folder') {
     const mode = folderOpenMode(item.path);
-    if (mode === 'list' || (mode !== 'collection' && item.kind === 'container')) {
+    if (!isSelfImagesItem(item, library.path) && (mode === 'list' || (mode !== 'collection' && item.kind === 'container'))) {
       return openLibrary(item.path, { restore: true });
     }
   }

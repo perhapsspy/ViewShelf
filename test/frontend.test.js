@@ -2448,3 +2448,40 @@ console.log('frontend.test.js: v1.6.0 backend index tests passed');
   console.log('frontend.test.js: v2.9.0 LibRaw checks passed');
 }
 }
+
+// v2.9.1: self-images item never reopens the same library
+// (looked like a bare refresh); per-item thumbnail refresh.
+{
+  const libraryJs = readText(path.join(root, 'src/js/library.js'), 'utf8');
+  const folderModeJs = readText(path.join(root, 'src/js/folder-mode.js'), 'utf8');
+  assert.ok(libraryJs.includes('isSelfImagesItem(item, library.path)')
+    && folderModeJs.includes("endsWith('#self')")
+    && folderModeJs.includes('item.path === libraryPath'),
+    'self-images item opens as collection, not library refresh');
+  const deleteJs = readText(path.join(root, 'src/js/delete.js'), 'utf8');
+  assert.ok(deleteJs.includes('menu.refreshThumb')
+    && deleteJs.includes('refreshItemCover'),
+    'context menu regenerates one thumbnail');
+  const mainRs = readText(path.join(root, 'src-tauri/src/main.rs'), 'utf8');
+  assert.ok(mainRs.includes('async fn refresh_cover')
+    && mainRs.includes('cover_thumb_keys'),
+    'backend drops only the item cover rows');
+  console.log('frontend.test.js: v2.9.1 checks passed');
+}
+
+// v2.9.1 freeze: webtoon pool must not re-run on an
+// already-queued page (microtask loop starved input/IPC).
+{
+  const pagesJs = readText(path.join(root, 'src/js/pages.js'), 'utf8');
+  const webtoonJs = readText(path.join(root, 'src/js/webtoon.js'), 'utf8');
+  assert.ok(pagesJs.includes('Promise.resolve(false)')
+    && pagesJs.includes('}).then(() => true);'),
+    'ensurePages reports whether work was queued');
+  assert.ok(webtoonJs.includes('.then((queued) =>')
+    && webtoonJs.includes('if (queued &&'),
+    'webtoon pool re-runs only after queued work settles');
+  assert.ok(webtoonJs.includes('poolGen')
+    && webtoonJs.includes('pool.gen === gen'),
+    'stale webtoon render rAF cannot scroll a newer pool');
+  console.log('frontend.test.js: v2.9.1 freeze checks passed');
+}

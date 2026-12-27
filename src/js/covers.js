@@ -171,6 +171,22 @@ export function pumpCoverQueue() {
   if (window.requestIdleCallback) requestIdleCallback(run, { timeout });
   else setTimeout(run, 30);
 }
+/* Per-item thumbnail refresh (v2.9.1): backend drops this
+   item's cached rows, the URL cache entry dies, and any live
+   cell re-queues its cover at full stage. */
+export async function refreshItemCover(item) {
+  if (!item) return;
+  coverUrlCache.delete(item.id);
+  try { await window.viewer.refreshCover(item); } catch { /* regenerate anyway */ }
+  const grid = $('libraryGrid');
+  for (const el of (grid ? grid.children : [])) {
+    if (el._item && el._item.id === item.id) {
+      el._coverQuality = null;
+      dequeueCover(el);
+      queueCover(el, 'preview');
+    }
+  }
+}
 export const coverObserver = new IntersectionObserver((entries) => {
   for (const entry of entries) {
     const el = entry.target;

@@ -19,6 +19,7 @@ import { applyTrim, clearTrim } from './trim.js';
 import { currentPageAt, heightCorrectionDelta, pageTops, poolRange, webtoonSpacers } from './virtual.js';
 // </imports>
 
+let poolGen = 0;
 let pool = null; // {book, nodes:Map, heights, tops, keepStart, keepEnd,
 // renderedStart, renderedEnd, topSpacer, bottomSpacer}
 
@@ -276,8 +277,10 @@ export function updateWebtoonPool() {
         && page._variantFailed !== variant.key) missing.push(i);
   }
   if (missing.length) {
-    ensurePages(missing, false, variant).then(() => {
-      if (reader === book && pool && pool.book === book) updateWebtoonPool();
+    ensurePages(missing, false, variant).then((queued) => {
+      if (queued && reader === book && pool && pool.book === book) {
+        updateWebtoonPool();
+      }
     });
   }
 }
@@ -292,8 +295,9 @@ export function renderWebtoon() {
   topSpacer.className = 'webtoon-spacer';
   const bottomSpacer = document.createElement('div');
   bottomSpacer.className = 'webtoon-spacer';
+  const gen = ++poolGen;
   pool = {
-    book, nodes: new Map(), heights: [], tops: [],
+    book, gen, nodes: new Map(), heights: [], tops: [],
     keepStart: 0, keepEnd: -1, renderedStart: 0, renderedEnd: -1,
     topSpacer, bottomSpacer,
   };
@@ -307,7 +311,8 @@ export function renderWebtoon() {
   els.webtoonStage.scrollTop = pool.tops[reader.page] || 0;
   updateWebtoonPool();
   requestAnimationFrame(() => {
-    if (pool && pool.book === book) {
+    if (pool && pool.book === book && pool.gen === gen
+        && reader && reader.mode === 'webtoon') {
       scrollWebtoonTo(reader.page, false);
       updateWebtoonPool();
     }

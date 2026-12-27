@@ -19,6 +19,7 @@ import {
 } from './state.js';
 import { hideLoading, logEvent, showLoading, toast } from './util.js';
 import { cullMenuEntries, syncCullCompareBtn } from './culling.js';
+import { refreshItemCover } from './covers.js';
 // </imports>
 
 /* ---------- multi-selection ---------- */
@@ -231,6 +232,10 @@ export function openItemContextMenu(item, event) {
     {
       label: t('menu.deletePermanent'), disabled: !deletable, danger: true,
       action: () => requestDelete(targets, true, 'library'),
+    },
+    {
+      label: t('menu.refreshThumb'),
+      action: () => { for (const target of targets) refreshItemCover(target); },
     },
     {
       label: t('menu.reveal'), disabled: !item.path,
