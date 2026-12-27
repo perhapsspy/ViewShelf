@@ -2432,6 +2432,18 @@ console.log('frontend.test.js: v1.6.0 backend index tests passed');
   assert.ok(workflow.includes('scripts/fetch_libraw.py')
     && workflow.includes('scripts/build_libraw.py'),
     'CI fetches and builds LibRaw');
+  // Plugin DLLs are cached by source hash; unchanged plugins skip
+  // fetch/build but packaging (and thus release assets) always runs.
+  assert.ok(workflow.includes('id: plugin-cache')
+    && workflow.includes("hashFiles('plugins-src/raw/src/**'")
+    && workflow.includes("steps.plugin-cache.outputs.cache-hit != 'true'")
+    && !workflow.includes('id: libraw-cache'),
+    'plugin builds are cached by source hash');
+  const packageStep = workflow.slice(
+    workflow.indexOf('Package plugin zips'));
+  assert.ok(!packageStep.slice(0, packageStep.indexOf('run:'))
+    .includes('cache-hit'),
+    'plugin packaging runs even on cache hit (assets every release)');
   const librawBuilder = readText(
     path.join(root, 'scripts/build_libraw.py'), 'utf8');
   assert.ok(librawBuilder.includes('find_vcvars')
