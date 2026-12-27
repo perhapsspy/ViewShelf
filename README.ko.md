@@ -180,6 +180,20 @@ ViewShelf 본체는 [MIT 라이선스](LICENSE)로 배포됩니다.
 
 unRAR 제한상 RAR 압축 알고리즘 재현에는 사용할 수 없습니다 (이 앱은 해제만 합니다).
 
+## Code signing policy (코드 서명 정책)
+
+Free code signing provided by SignPath.io, certificate by SignPath Foundation.
+
+이 정책에 따른 코드 서명을 준비 중입니다. 서명된 릴리즈가 발행되기 전까지 현재 다운로드 파일에는 서명이 없습니다 ([SmartScreen 경고 해결 방법](#smartscreen-경고-해결-방법) 참고). 서명 대상은 이 저장소의 소스로 프로젝트의 GitHub Actions 워크플로에서 빌드한 바이너리뿐입니다.
+
+팀 역할 (단일 메인테이너 프로젝트):
+
+- Authors/committers (작성자/커미터): Kyoungup Jung ([@perhapsspy](https://github.com/perhapsspy))
+- Reviewers (리뷰어): Kyoungup Jung ([@perhapsspy](https://github.com/perhapsspy))
+- Approvers (승인자): Kyoungup Jung ([@perhapsspy](https://github.com/perhapsspy))
+
+개인정보 정책: ViewShelf에는 텔레메트리, 분석, 크래시 리포팅이 없으며, 사용자의 파일, 파일명, 경로 등 개인정보를 어떤 네트워크 시스템으로도 전송하지 않습니다. 네트워크는 시작 시 GitHub Releases 업데이트 확인(설정에서 끌 수 있음)과 사용자가 직접 클릭한 플러그인/업데이트 다운로드에만 사용됩니다.
+
 ## SmartScreen 경고 해결 방법
 
 exe에 서명이 없어 SmartScreen 경고가 표시될 수 있습니다. 선택지는 효과 범위가 서로 다릅니다.
