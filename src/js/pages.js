@@ -131,7 +131,10 @@ export function cancelPageWork() {
   setPageLoading(false);
 }
 export function ensurePages(indices, urgent = false, variant = desiredVariant()) {
-  if (!reader || !reader.streaming) return Promise.resolve();
+  /* Resolves true only when work was queued. Callers that
+     re-run on completion (webtoon pool) must not loop on an
+     already-queued page: that was a microtask freeze (v2.9.1). */
+  if (!reader || !reader.streaming) return Promise.resolve(false);
   const alreadyQueued = (i) => (pageActive && pageActive.book === reader
       && pageActive.variant.rank >= variant.rank
       && pageActive.indices.includes(i))
@@ -147,7 +150,7 @@ export function ensurePages(indices, urgent = false, variant = desiredVariant())
       if (alreadyQueued(i)) return false;
       return true;
     });
-  if (!missing.length) return Promise.resolve();
+  if (!missing.length) return Promise.resolve(false);
   // Bound the queue: drop oldest non-urgent prefetch tasks.
   while (pageQueue.length >= 64) {
     const at = pageQueue.findIndex((task) => !task.urgent);
@@ -167,7 +170,7 @@ export function ensurePages(indices, urgent = false, variant = desiredVariant())
       window.viewer.cancelPages().catch(() => {});
     }
     pumpPageQueue();
-  });
+  }).then(() => true);
 }
 export async function pumpPageQueue() {
   if (pageActive) return;

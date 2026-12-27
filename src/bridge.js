@@ -87,6 +87,7 @@
         };
       }),
     cancelCovers: () => invoke('cancel_covers'),
+    refreshCover: (item) => invoke('refresh_cover', { item }),
     // Thumbnail DB: wipe, usage stats, and per-page drawer thumbnails.
     // get_page_thumb takes individual Option params, so args is spread
     // as the invoke payload (all keys always present, nulls included).

@@ -10,6 +10,14 @@ import { saveSettings } from './util.js';
 /* Folder open mode (v2.8.6): a mixed folder defaults to a
    collection (reader pages) or list by classification; the top
    bar toggle switches, remembered per folder in settings. */
+/* Self-images item ("폴더명 (이미지)") points at the folder
+   already being listed; routing it through remembered list
+   mode reopened the same library (bare refresh, v2.9.1). */
+export function isSelfImagesItem(item, libraryPath) {
+  return !!(item && (item.selfImages
+    || String(item.id).endsWith('#self')
+    || (libraryPath && item.path === libraryPath)));
+}
 export function folderOpenMode(path) {
   const modes = settings.folderOpenModes || {};
   return modes[path] === 'list' || modes[path] === 'collection'

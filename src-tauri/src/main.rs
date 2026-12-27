@@ -1663,6 +1663,22 @@ async fn get_cover(
     Ok(result.map(|(url, quality)| json!({ "url": url, "quality": quality })))
 }
 
+/// Per-item thumbnail refresh (v2.9.1): drop only this item's
+/// cached cover rows; the frontend then re-queues its cover so
+/// it regenerates without wiping the whole thumbnail DB.
+#[tauri::command]
+async fn refresh_cover(item: Item) -> Value {
+    let removed = tauri::async_runtime::spawn_blocking(move || {
+        let keys = library::cover_thumb_keys(&item);
+        let n = keys.len();
+        library::delete_cover_thumb_keys(&keys);
+        n
+    })
+    .await
+    .unwrap_or(0);
+    json!({ "ok": true, "removed": removed })
+}
+
 #[tauri::command]
 fn cancel_covers(state: State<'_, AppState>) -> u64 {
     state.cover_gen.fetch_add(1, Ordering::SeqCst) + 1
@@ -2318,6 +2334,7 @@ fn main() {
             get_pages,
             open_book,
             get_cover,
+            refresh_cover,
             cancel_covers,
             open_dialog,
             list_archive_entries,
