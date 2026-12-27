@@ -99,6 +99,26 @@ jobs:
             cargo build --profile ci --locked
           fi
 
+      # Plugins (v2.8.0): RAW develop + PDF (pdfium) DLLs, packaged
+      # as separate release assets with a hash manifest the app's
+      # in-app downloader verifies. Built on every run so plugin
+      # breakage surfaces before a tag; pdfium is pinned+verified.
+      - name: Fetch pdfium (pinned + hash-verified)
+        run: python scripts/fetch_pdfium.py
+
+      - name: Build plugins
+        shell: bash
+        # Static CRT (v2.8.4): plugin DLLs must not depend on a
+        # separately installed VCRUNTIME140.dll.
+        env:
+          RUSTFLAGS: -C target-feature=+crt-static
+        run: |
+          cargo build --release --manifest-path plugins-src/raw/Cargo.toml
+          cargo build --release --manifest-path plugins-src/pdf/Cargo.toml
+
+      - name: Package plugin zips + manifest
+        run: python scripts/package_plugins.py
+
       - name: Package portable zip
         shell: bash
         run: |
@@ -111,7 +131,11 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: viewshelf-portable
-          path: releases/viewshelf-portable-*.zip
+          path: |
+            releases/viewshelf-portable-*.zip
+            releases/viewshelf-plugin-*.zip
+            releases/viewshelf-plugins.json
+            releases/viewshelf-update.json
           if-no-files-found: error
           compression-level: 0 # zip is already compressed
 
@@ -119,5 +143,9 @@ jobs:
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
-          files: releases/viewshelf-portable-*.zip
+          files: |
+            releases/viewshelf-portable-*.zip
+            releases/viewshelf-plugin-*.zip
+            releases/viewshelf-plugins.json
+            releases/viewshelf-update.json
           generate_release_notes: true
