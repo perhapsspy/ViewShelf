@@ -50,7 +50,7 @@ Full documentation: [Manual](docs/MANUAL.md) · [FAQ](docs/FAQ.md)
 - Archives: ZIP, CBZ, RAR, CBR, 7z, CB7, TAR family (tar / tar.gz / tar.xz / tar.bz2 / tar.zst / cbt), including split archives (`.part1.rar`, `.001`, …) and archives nested inside archives. Password-protected archives open via a dialog.
 - Documents: EPUB (embedded cover, table of contents), TXT (CP949/UTF-8/UTF-16 encoding detection, chapter-heading splitting), DOCX/HWPX (body text). Text renders as plain text only — book scripts and external resources never run or load.
 - Images: jpg, jpeg, png, webp, gif, avif, jxl, bmp, jfif, tif, tiff, hif/heic/heif (HEIF via the Windows HEIF Image Extensions). Hidden files and `__MACOSX` are excluded.
-- RAW photos: CR2/CR3/NEF/ARW/DNG/ORF/RW2/PEF/RAF/SRW and similar show their embedded preview; a RAW+JPG pair counts as one photo.
+- RAW photos: CR2/CR3/NEF/ARW/DNG/ORF/RW2/PEF/RAF/SRW/3FR/FFF and similar show their embedded preview; a RAW+JPG pair counts as one photo.
 - PDF: rendered by the optional pdfium plugin.
 - A wrapper folder inside an archive is peeled transparently; multiple chapter subfolders become a chapter list. An archive holding one folder (or one nested archive) plus small info files (`info.txt`, `.nfo`, …) opens straight as the book, with the info text under "Info" in the reader's More menu.
 

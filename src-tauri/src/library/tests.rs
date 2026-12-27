@@ -1974,3 +1974,76 @@ fn raw_heif_pair_collapses_to_one_page() {
     );
     let _ = fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn fff_uncompressed_rgb_preview_fallback() {
+    // Hasselblad FFF shape: big-endian TIFF, no JPEG preview
+    // anywhere, only an uncompressed RGB preview IFD. The core
+    // must re-encode that raster instead of failing the cell.
+    fn be_fff(bits: u16) -> Vec<u8> {
+        let (w, h) = (16u32, 16u32);
+        let bytes_per_sample = (bits / 8) as usize;
+        let raster_len = (w * h * 3) as usize * bytes_per_sample;
+        // header(8) + IFD(2 + 10*12 + 4) + bits array(6, padded
+        // to 8) + make string(12) -> raster starts after that.
+        let ifd_at = 8usize;
+        let bits_at = ifd_at + 2 + 10 * 12 + 4;
+        let make_at = bits_at + 8;
+        let raster_at = make_at + 12;
+        let mut out = Vec::new();
+        out.extend_from_slice(b"MM");
+        out.extend_from_slice(&42u16.to_be_bytes());
+        out.extend_from_slice(&(ifd_at as u32).to_be_bytes());
+        let short = |v: u16| {
+            let mut b = v.to_be_bytes().to_vec();
+            b.extend_from_slice(&[0, 0]);
+            b
+        };
+        let long = |v: u32| v.to_be_bytes().to_vec();
+        let entries: [(u16, u16, u32, Vec<u8>); 10] = [
+            (256, 3, 1, short(w as u16)),
+            (257, 3, 1, short(h as u16)),
+            (258, 3, 3, long(bits_at as u32)),
+            (259, 3, 1, short(1)),
+            (262, 3, 1, short(2)),
+            (271, 2, 11, long(make_at as u32)),
+            (273, 4, 1, long(raster_at as u32)),
+            (277, 3, 1, short(3)),
+            (279, 4, 1, long(raster_len as u32)),
+            (284, 3, 1, short(1)),
+        ];
+        out.extend_from_slice(&(entries.len() as u16).to_be_bytes());
+        for (tag, ty, count, value) in entries {
+            out.extend_from_slice(&tag.to_be_bytes());
+            out.extend_from_slice(&ty.to_be_bytes());
+            out.extend_from_slice(&count.to_be_bytes());
+            out.extend_from_slice(&value);
+        }
+        out.extend_from_slice(&0u32.to_be_bytes());
+        for _ in 0..3 {
+            out.extend_from_slice(&bits.to_be_bytes());
+        }
+        out.extend_from_slice(&[0, 0]);
+        out.extend_from_slice(b"Hasselblad\0\0");
+        assert_eq!(out.len(), raster_at);
+        for i in 0..(w * h * 3) {
+            if bits == 8 {
+                out.push((i % 251) as u8);
+            } else {
+                out.extend_from_slice(&((i * 257 % 65536) as u16).to_be_bytes());
+            }
+        }
+        out
+    }
+    let dir = tmp_dir("fff-rgb-preview");
+    assert!(is_raw_name("02709.FFF"));
+    for bits in [8u16, 16] {
+        let path = dir.join(format!("sample{bits}.fff"));
+        fs::write(&path, be_fff(bits)).unwrap();
+        let preview = raw_preview(&path).expect("RGB preview fallback");
+        assert_eq!((preview.width, preview.height), (16, 16));
+        assert_eq!(jpeg_dimensions(&preview.jpeg), Some((16, 16)));
+        assert_eq!(preview.exif.make.as_deref(), Some("Hasselblad"));
+    }
+    let _ = fs::remove_dir_all(&dir);
+}

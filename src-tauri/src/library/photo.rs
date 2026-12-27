@@ -8,8 +8,11 @@
 //! offset. The parser below walks IFDs with hard bounds (entry
 //! count, offset range, candidate size) and validates every
 //! candidate as a real JPEG (SOI + SOF dimensions + EOI) before
-//! serving it; a bounded SOI scan is the fallback for containers
-//! the TIFF walk cannot read. Nothing here demosaics: that is the
+//! serving it. Some bodies (Hasselblad FFF) embed no JPEG at
+//! all, only an uncompressed RGB preview IFD; that raster is
+//! re-encoded to JPEG as the next fallback, ahead of the
+//! bounded SOI scan for containers the TIFF walk cannot read.
+//! Nothing here demosaics: that is the
 //! optional RAW plugin's job (see plugin.rs). Preview extraction
 //! is a seek + copy, so it costs no meaningful exe size or time.
 //!
@@ -23,7 +26,8 @@ use serde::Serialize;
 /// through the container/scan path; X3F (Sigma) preview scan.
 pub const RAW_EXTS: &[&str] = &[
     ".cr2", ".cr3", ".crw", ".nef", ".nrw", ".arw", ".srf", ".sr2", ".dng", ".orf", ".rw2",
-    ".rwl", ".pef", ".raf", ".srw", ".mrw", ".3fr", ".iiq", ".x3f", ".erf", ".kdc", ".mos",
+    ".rwl", ".pef", ".raf", ".srw", ".mrw", ".3fr", ".fff", ".iiq", ".x3f", ".erf", ".kdc",
+    ".mos",
 ];
 
 pub fn is_raw_name(name: &str) -> bool {
@@ -249,8 +253,20 @@ impl IfdEntry {
     }
 }
 
+/// Uncompressed RGB preview IFD (Hasselblad FFF shape): the
+/// raster strips concatenated in order form the whole image.
+struct RgbPreview {
+    width: u32,
+    height: u32,
+    bits: u32, // 8 or 16, same for every channel
+    spp: u32,  // 3 (RGB) or 4 (RGB + extra, dropped)
+    strips: Vec<(u64, u64)>,
+}
+
 struct TiffWalk {
     previews: Vec<(u64, u64)>, // (offset, len) JPEG candidates
+    rgb: Vec<RgbPreview>,
+    little: bool,
     exif: ExifInfo,
 }
 
@@ -382,6 +398,66 @@ fn walk_ifd(r: &mut TiffReader, offset: u64, depth: usize, walk: &mut TiffWalk, 
             }
         }
     }
+    // Uncompressed RGB preview IFD (no JPEG anywhere in the
+    // file, e.g. Hasselblad FFF): Compression 1/absent,
+    // Photometric 2, chunky planar, 8/16-bit unsigned samples.
+    // Anything else (predictor, float samples, planar-separate)
+    // is skipped rather than risk serving a garbled raster.
+    {
+        macro_rules! first {
+            ($tag:expr) => {
+                get($tag).and_then(|e| entry_u32s(r, e).first().copied())
+            };
+        }
+        let compression = first!(259).unwrap_or(1);
+        let photometric = first!(262).unwrap_or(0);
+        let spp = first!(277).unwrap_or(0);
+        let planar = first!(284).unwrap_or(1);
+        let predictor = first!(317).unwrap_or(1);
+        let bits: Vec<u32> = get(258).map(|e| entry_u32s(r, e)).unwrap_or_default();
+        let formats: Vec<u32> = get(339).map(|e| entry_u32s(r, e)).unwrap_or_default();
+        let (w, h) = (first!(256).unwrap_or(0), first!(257).unwrap_or(0));
+        let bits_ok = !bits.is_empty()
+            && bits.iter().all(|b| *b == bits[0])
+            && matches!(bits[0], 8 | 16);
+        let pixels = (w as u64).saturating_mul(h as u64);
+        if compression == 1
+            && photometric == 2
+            && matches!(spp, 3 | 4)
+            && planar == 1
+            && predictor == 1
+            && bits_ok
+            && formats.iter().all(|f| *f == 1)
+            && w >= 16
+            && h >= 16
+            && pixels <= 36_000_000
+        {
+            if let (Some(offs), Some(lens)) = (get(273), get(279)) {
+                let offsets = entry_u32s(r, offs);
+                let lengths = entry_u32s(r, lens);
+                let strips: Vec<(u64, u64)> = offsets
+                    .iter()
+                    .zip(lengths.iter())
+                    .map(|(o, l)| (*o as u64, *l as u64))
+                    .collect();
+                let expected = pixels * spp as u64 * (bits[0] as u64 / 8);
+                let total: u64 = strips.iter().map(|(_, l)| *l).sum();
+                if !strips.is_empty()
+                    && strips.iter().all(|(o, l)| *o > 0 && *l > 0)
+                    && total >= expected
+                    && expected <= 128 * 1024 * 1024
+                {
+                    walk.rgb.push(RgbPreview {
+                        width: w,
+                        height: h,
+                        bits: bits[0],
+                        spp,
+                        strips,
+                    });
+                }
+            }
+        }
+    }
     // EXIF-ish tags (first writer wins; IFD0 before sub-IFDs).
     let ex = &mut walk.exif;
     if ex.make.is_none() {
@@ -455,7 +531,12 @@ fn tiff_walk(file: &mut fs::File, file_len: u64) -> Option<TiffWalk> {
         return None;
     }
     let first_ifd = r.u32(&head, 4)? as u64;
-    let mut walk = TiffWalk { previews: Vec::new(), exif: ExifInfo::default() };
+    let mut walk = TiffWalk {
+        previews: Vec::new(),
+        rgb: Vec::new(),
+        little,
+        exif: ExifInfo::default(),
+    };
     let mut seen = 0usize;
     walk_ifd(&mut r, first_ifd, 0, &mut walk, &mut seen);
     Some(walk)
@@ -531,6 +612,67 @@ fn read_range(file: &mut fs::File, offset: u64, len: u64) -> Option<Vec<u8>> {
     Some(buf)
 }
 
+/// Re-encode an uncompressed RGB preview IFD to JPEG. 16-bit
+/// rasters in these files are linear (the Hasselblad FFF
+/// secondary preview reads near-black raw), so they get a
+/// 1/2.2 gamma on the way down to 8-bit; 8-bit rasters are
+/// already display-ready and pass through untouched.
+fn rgb_preview_jpeg(file: &mut fs::File, cand: &RgbPreview, little: bool) -> Option<Vec<u8>> {
+    let pixels = (cand.width as usize).checked_mul(cand.height as usize)?;
+    let expected = pixels.checked_mul(cand.spp as usize)? * (cand.bits as usize / 8);
+    let mut raw = Vec::with_capacity(expected);
+    for (off, len) in &cand.strips {
+        if raw.len() >= expected {
+            break;
+        }
+        let want = (*len).min((expected - raw.len()) as u64);
+        // read_range caps at MAX_PREVIEW_BYTES; strips of a big
+        // preview can exceed it, so read in bounded chunks.
+        let mut done = 0u64;
+        while done < want {
+            let chunk = (want - done).min(MAX_PREVIEW_BYTES);
+            raw.extend_from_slice(&read_range(file, off + done, chunk)?);
+            done += chunk;
+        }
+    }
+    if raw.len() < expected {
+        return None;
+    }
+    raw.truncate(expected);
+    let mut rgb = Vec::with_capacity(pixels * 3);
+    match (cand.bits, cand.spp) {
+        (8, 3) => rgb = raw,
+        (8, _) => {
+            for px in raw.chunks_exact(4) {
+                rgb.extend_from_slice(&px[..3]);
+            }
+        }
+        (16, spp) => {
+            // Gamma LUT over the full 16-bit range.
+            let lut: Vec<u8> = (0..=65535u32)
+                .map(|v| ((v as f64 / 65535.0).powf(1.0 / 2.2) * 255.0).round() as u8)
+                .collect();
+            for px in raw.chunks_exact(spp as usize * 2) {
+                for ch in 0..3 {
+                    let v = if little {
+                        u16::from_le_bytes([px[ch * 2], px[ch * 2 + 1]])
+                    } else {
+                        u16::from_be_bytes([px[ch * 2], px[ch * 2 + 1]])
+                    };
+                    rgb.push(lut[v as usize]);
+                }
+            }
+        }
+        _ => return None,
+    }
+    let img = image::RgbImage::from_raw(cand.width, cand.height, rgb)?;
+    let mut out = std::io::Cursor::new(Vec::new());
+    image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, 88)
+        .encode_image(&img)
+        .ok()?;
+    Some(out.into_inner())
+}
+
 /// Largest valid embedded JPEG preview + EXIF for a RAW file.
 /// None when the file carries no usable preview (the UI then
 /// explains instead of showing a broken cell).
@@ -542,9 +684,13 @@ pub fn raw_preview(path: &Path) -> Option<RawPreview> {
     }
     let mut exif = ExifInfo::default();
     let mut candidates: Vec<(u64, u64)> = Vec::new();
+    let mut rgb_candidates: Vec<RgbPreview> = Vec::new();
+    let mut little = true;
     if let Some(walk) = tiff_walk(&mut file, file_len) {
         exif = walk.exif;
         candidates.extend(walk.previews);
+        rgb_candidates = walk.rgb;
+        little = walk.little;
     }
     if let Some(raf) = raf_preview(&mut file, file_len) {
         candidates.push(raf);
@@ -556,6 +702,30 @@ pub fn raw_preview(path: &Path) -> Option<RawPreview> {
     for (off, len) in &candidates {
         if let Some(jpeg) = read_range(&mut file, *off, *len) {
             if let Some((width, height)) = jpeg_dimensions(&jpeg) {
+                if exif.width.is_none() {
+                    exif.width = Some(width);
+                }
+                if exif.height.is_none() {
+                    exif.height = Some(height);
+                }
+                return Some(RawPreview { jpeg, width, height, exif });
+            }
+        }
+    }
+    // No usable JPEG: an uncompressed RGB preview IFD (FFF)
+    // beats scanning the whole file for SOI bytes that may only
+    // be raw sensor data. Display-ready 8-bit first, then the
+    // largest raster.
+    rgb_candidates.sort_by_key(|c| {
+        (
+            std::cmp::Reverse(c.bits == 8),
+            std::cmp::Reverse((c.width as u64) * (c.height as u64)),
+        )
+    });
+    for cand in &rgb_candidates {
+        if let Some(jpeg) = rgb_preview_jpeg(&mut file, cand, little) {
+            if jpeg_dimensions(&jpeg).is_some() {
+                let (width, height) = (cand.width, cand.height);
                 if exif.width.is_none() {
                     exif.width = Some(width);
                 }

@@ -11,7 +11,7 @@ import { saveSettings, toast } from './util.js';
 /* RAW badge/develop entry only for actual RAW files: a JPEG
    page must never wear the RAW badge even if a stale page.raw
    flag rides along. */
-const RAW_EXT_RE = /\.(cr2|cr3|crw|nef|nrw|arw|srf|sr2|dng|orf|rw2|rwl|pef|raf|srw|mrw|3fr|iiq|x3f|erf|kdc|mos)$/i;
+const RAW_EXT_RE = /\.(cr2|cr3|crw|nef|nrw|arw|srf|sr2|dng|orf|rw2|rwl|pef|raf|srw|mrw|3fr|fff|iiq|x3f|erf|kdc|mos)$/i;
 export function isRawSource(path) {
   return RAW_EXT_RE.test(String(path || ''));
 }

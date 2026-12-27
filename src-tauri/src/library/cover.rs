@@ -245,7 +245,7 @@ fn log_ext(path: &Path) -> &'static str {
         ".jpg", ".jpeg", ".png", ".webp", ".gif", ".avif", ".jxl", ".bmp", ".jfif",
         ".hif", ".heic", ".heif",
         ".tif", ".tiff", ".zip", ".cbz", ".rar", ".cbr", ".7z", ".cb7", ".tar",
-        ".cbt", ".tgz", ".txz", ".tbz2", ".tzst", ".epub", ".txt", ".docx", ".hwpx", ".pdf", ".cr2", ".cr3", ".nef", ".arw", ".dng", ".orf", ".rw2", ".pef", ".raf", ".srw",
+        ".cbt", ".tgz", ".txz", ".tbz2", ".tzst", ".epub", ".txt", ".docx", ".hwpx", ".pdf", ".cr2", ".cr3", ".nef", ".arw", ".dng", ".orf", ".rw2", ".pef", ".raf", ".srw", ".3fr", ".fff",
     ];
     let ext = ext_of(&path.to_string_lossy());
     KNOWN.iter().copied().find(|k| *k == ext).unwrap_or(".none")

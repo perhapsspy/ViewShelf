@@ -50,7 +50,7 @@
 - 압축파일: ZIP·CBZ·RAR·CBR·7z·CB7·TAR 계열(tar/tar.gz/tar.xz/tar.bz2/tar.zst/cbt), 분할 압축(`.part1.rar`, `.001` 등)과 중첩 압축 포함, 비밀번호 압축파일은 다이얼로그 입력
 - 문서: EPUB(내장 표지·목차), TXT(CP949/UTF-8/UTF-16 인코딩 판정, 장 제목 분할), DOCX/HWPX(본문)
 - 이미지: jpg, jpeg, png, webp, gif, avif, jxl, bmp, jfif, tif, tiff, hif/heic/heif (HEIF는 Windows HEIF 이미지 확장 사용), 숨김 파일과 `__MACOSX` 제외
-- RAW 사진: CR2/CR3/NEF/ARW/DNG/ORF/RW2/PEF/RAF/SRW 등 내장 미리보기 표시, RAW+JPG 페어는 한 장으로 취급
+- RAW 사진: CR2/CR3/NEF/ARW/DNG/ORF/RW2/PEF/RAF/SRW/3FR/FFF 등 내장 미리보기 표시, RAW+JPG 페어는 한 장으로 취급
 - PDF: 선택 플러그인(pdfium) 설치 시 페이지 렌더링
 - 압축파일 안 래퍼 폴더는 투명하게 해제, 화별 하위 폴더는 화 목록으로 표시
 - 폴더 하나(또는 중첩 압축파일 하나)와 작은 정보 파일(`info.txt`, `.nfo` 등)만 든 압축파일은 바로 책으로 열리며, 정보 내용은 더보기 "정보"에서 확인하실 수 있습니다.
