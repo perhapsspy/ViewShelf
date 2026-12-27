@@ -12,6 +12,7 @@
 import { t } from './i18n.js';
 import { desiredVariant, dropPageUrl, ensurePages, pageBestUrl, pageSatisfies } from './pages.js';
 import { syncPageUi } from './reader.js';
+import { syncReaderPhotoUi } from './culling.js';
 import { animateScrollTo, cancelScrollAnim } from './scroll.js';
 import { els, reader, settings } from './state.js';
 import { applyTrim, clearTrim } from './trim.js';
@@ -370,6 +371,7 @@ els.webtoonStage.addEventListener('scroll', () => {
   if (current !== reader.page) {
     reader.page = current;
     syncPageUi();
+    syncReaderPhotoUi();
   }
   if (!poolRaf) {
     poolRaf = requestAnimationFrame(() => {

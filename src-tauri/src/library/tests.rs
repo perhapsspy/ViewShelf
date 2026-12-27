@@ -468,6 +468,9 @@ fn test_item(name: &str, file_name: &str) -> Item {
         page_count: None,
         nested_entry: None,
         metadata: None,
+        rating: 0,
+        flag: String::new(),
+        paired_jpeg: false,
     }
 }
 
@@ -1028,6 +1031,9 @@ fn file_item(path: &Path, kind: &str) -> Item {
         page_count: None,
         nested_entry: None,
         metadata: None,
+        rating: 0,
+        flag: String::new(),
+        paired_jpeg: false,
     }
 }
 
@@ -1146,7 +1152,7 @@ fn zip_with_txt_opens_and_mixed_archive_lists_both() {
         ("001.jpg", b"\xff\xd8\xff\xe0fake"),
         ("002.jpg", b"\xff\xd8\xff\xe0fake"),
         ("설명.txt", "텍스트 챕터".as_bytes()),
-        ("자료.pdf", b"%PDF-fake"),
+        ("자료.doc", b"fake-doc"),
     ]);
     let path = dir.join("혼합.zip");
     fs::write(&path, &zip).unwrap();
@@ -1285,6 +1291,21 @@ fn nested_archive_with_meta_info_opens_as_book() {
     assert_eq!(infos.len(), 1, "{infos:?}");
     assert!(infos[0]["text"].as_str().unwrap().contains("홍길동"));
 
+    // Exact user report: outer and inner zip share the same Korean
+    // file name, info.txt is 210 bytes at the root.
+    let info210 = vec![b'a'; 210];
+    let zip = stored_zip(&[
+        ("info.txt", &info210),
+        ("이미지콜렉션.zip", &inner),
+    ]);
+    let path = dir.join("이미지콜렉션.zip");
+    fs::write(&path, &zip).unwrap();
+    let book = open_book(&file_item(&path, "archive"), &cache, &|_| {}, &|| false).unwrap();
+    assert!(book.get("chapters").is_none(), "{book}");
+    assert_eq!(book["pages"].as_array().unwrap().len(), 2);
+    assert_eq!(book["item"]["kind"], "nested-archive");
+    assert_eq!(book["infoTexts"].as_array().unwrap().len(), 1);
+
     // Extensionless "info" and .nfo count as meta too.
     let zip = stored_zip(&[
         ("info", "메타 정보".as_bytes()),
@@ -1390,7 +1411,7 @@ fn nested_folder_epub_txt_and_mixed_folder_open() {
     let items = scan_folder(&inner);
     let kinds: Vec<&str> = items.iter().map(|i| i.kind.as_str()).collect();
     assert!(kinds.contains(&"text"), "{kinds:?}");
-    assert!(kinds.contains(&"unsupported"), "{kinds:?}");
+    assert!(kinds.contains(&"pdf"), "{kinds:?}");
     assert_eq!(items.iter().filter(|i| i.kind == "text").count(), 2);
     // Folder open_book with no images returns the child list.
     let folder_item = file_item(&inner, "container");

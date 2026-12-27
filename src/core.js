@@ -332,7 +332,10 @@ function itemMetaLabel(item, knownPageCount = null, locale = 'ko') {
   else if (item.kind === 'folder') parts.push(en ? 'Image folder' : '이미지 폴더');
   else if (item.kind === 'nested-archive') parts.push(en ? 'Nested archive' : '중첩 압축파일');
   else if (item.kind === 'archive-chapter') parts.push(en ? 'Chapter' : '챕터');
-  else if (item.ext) parts.push(String(item.ext).replace('.', '').toUpperCase());
+  else if (item.kind === 'photo') {
+    parts.push(String(item.ext || '').replace('.', '').toUpperCase()
+      + (item.pairedJpeg ? '+JPG' : ''));
+  } else if (item.ext) parts.push(String(item.ext).replace('.', '').toUpperCase());
   if (item.size !== null && item.size !== undefined) {
     const size = formatBytes(item.size, locale);
     if (size) parts.push(size);
@@ -610,8 +613,19 @@ function selectionRangeIds(items, anchorId, targetId) {
   return ids.slice(lo, hi + 1);
 }
 
-const DELETABLE_KINDS = ['archive', 'folder', 'container', 'text', 'unsupported'];
+/* nested-archive deletes the OUTER file (its path is the real
+   file); rename stays excluded — renaming would silently rename
+   the outer file, not the chapter inside it. */
+const DELETABLE_KINDS = ['archive', 'folder', 'container', 'text', 'unsupported', 'photo', 'pdf', 'video', 'nested-archive', 'archive-chapter'];
 function isDeletableKind(kind) { return DELETABLE_KINDS.includes(kind); }
+function isRenamableKind(kind) { return kind !== 'nested-archive' && kind !== 'archive-chapter' && isDeletableKind(kind); }
+function deleteDisplayName(item) {
+  if (!item) return '';
+  if ((item.kind === 'nested-archive' || item.kind === 'archive-chapter') && item.path) {
+    return String(item.path).split(/[\\/]/).filter(Boolean).pop() || item.fileName || item.name || '';
+  }
+  return item.fileName || item.name || '';
+}
 
 /* Assemble the delete confirmation as i18n keys + params (the UI maps
    them through t()). plan is the backend plan_delete summary; when it
@@ -628,7 +642,7 @@ function deleteConfirmModel(input = {}) {
     : items.reduce((sum, i) => sum + (Number(i && i.size) || 0), 0);
   const lines = [];
   if (items.length === 1) {
-    const name = items[0].fileName || items[0].name || '';
+    const name = deleteDisplayName(items[0]);
     const size = formatBytes(totalBytes, locale);
     lines.push(size
       ? { key: 'delete.line.single', params: { name, size } }
@@ -638,6 +652,9 @@ function deleteConfirmModel(input = {}) {
     lines.push(size
       ? { key: 'delete.line.count', params: { count, size } }
       : { key: 'delete.line.countNoSize', params: { count } });
+  }
+  if (items.some((i) => i && (i.kind === 'nested-archive' || i.kind === 'archive-chapter'))) {
+    lines.push({ key: 'delete.line.nestedOuter', params: {} });
   }
   if (plan && plan.splitExtraCount > 0) {
     lines.push({ key: 'delete.line.split',
@@ -812,7 +829,7 @@ function renamePreview(items, opts = {}, existingNames = []) {
         : applyRenamePattern(oldName, item.kind, opts, index);
     let status = 'ok';
     let reason = null;
-    if (!isDeletableKind(item.kind)) { status = 'invalid'; reason = 'unsupported'; }
+    if (!isRenamableKind(item.kind)) { status = 'invalid'; reason = 'unsupported'; }
     else if (newName === oldName) status = 'unchanged';
     else if (validateFileName(newName)) {
       status = 'invalid';
@@ -936,9 +953,16 @@ function themeForBackground(background, glassTransparency, backgroundTransparenc
   // candidates can pick the side that can never reach 4.5:1.
   const light = contrastRatio(bg, { r: 0, g: 0, b: 0 })
     >= contrastRatio(bg, { r: 255, g: 255, b: 255 });
-  const glassAlpha = 1 - clampPct(glassTransparency, 45, 80) / 100;
+  /* Alpha floors (v2.8.5): glass floats over arbitrary pages,
+     including white ones. Below ~0.72 the dark glass over a
+     white page composites to a mid gray and light text drops
+     under 4.5:1, whatever the background theme says. The
+     transparency setting still moves within the safe range. */
+  const glassAlpha = Math.max(0.72,
+    1 - clampPct(glassTransparency, 45, 80) / 100);
   const bgAlpha = 1 - clampPct(backgroundTransparency, 0, 80) / 100;
-  const strongAlpha = Math.min(0.98, glassAlpha + 0.39);
+  const strongAlpha = Math.min(0.98, Math.max(0.92, glassAlpha + 0.39));
+  const panelAlpha = 0.97; // settings panel: text behind must not show through
   const rgba = ({ r, g, b }, a) => `rgba(${r}, ${g}, ${b}, ${a.toFixed(3)})`;
   const ink = light ? '0, 0, 0' : '255, 255, 255';
   // Primary text: soften toward the background only while the
@@ -980,11 +1004,37 @@ function themeForBackground(background, glassTransparency, backgroundTransparenc
       '--text': hex(primary),
       '--dim': hex(dim),
       '--accent': light ? '#0b63c7' : '#4da3ff',
+      // Filled primary surfaces: white text on this must stay
+      // >= 4.5:1 on both light and dark glass (v2.8.4: the old
+      // fixed accent washed out on white backgrounds).
+      '--accent-strong': light ? '#0b5cad' : '#1b74d1',
+      '--on-accent': '#ffffff',
+      // Rating stars: inactive stars must read on light glass too.
+      '--star-off': light ? 'rgba(23, 25, 31, 0.38)' : 'rgba(255, 255, 255, 0.38)',
+      '--star-on': light ? '#b77900' : '#ffd75e',
+      '--star-hover': light ? '#8a5a00' : '#ffe9a3',
+      '--pick-on': light ? '#146c2e' : 'rgba(18, 110, 60, 0.92)',
+      '--reject-on': light ? '#b3261e' : 'rgba(160, 40, 40, 0.92)',
       '--border': `rgba(${ink}, ${light ? 0.16 : 0.12})`,
       '--panel': rgba(strongBase, 0.92),
       '--panel-solid': light ? '#f4f5f7' : '#1c1c20',
       '--glass': rgba(glassBase, glassAlpha),
       '--glass-strong': rgba(strongBase, strongAlpha),
+      '--glass-panel': rgba(strongBase, panelAlpha),
+      // Semantic colors as theme vars (were hardcoded bright
+      // values that washed out / clashed on light glass).
+      '--danger': light ? '#b3261e' : '#ff8a80',
+      '--danger-strong': light ? '#b3261e' : '#c62828',
+      '--on-danger': '#ffffff',
+      '--warn': light ? '#8a5a00' : '#ffd54f',
+      '--badge-bg': light ? 'rgba(255, 255, 255, 0.88)' : 'rgba(0, 0, 0, 0.62)',
+      '--badge-text': light ? '#17191f' : '#f0f0f0',
+      '--pick-text': light ? '#146c2e' : '#7ee787',
+      '--reject-text': light ? '#b3261e' : '#ff7b72',
+      '--raw-badge-bg': light ? 'rgba(11, 92, 173, 0.92)' : 'rgba(20, 60, 140, 0.85)',
+      '--raw-badge-text': '#ffffff',
+      '--dup-badge-bg': light ? 'rgba(146, 64, 14, 0.92)' : 'rgba(180, 83, 9, 0.88)',
+      '--dup-badge-text': '#ffffff',
       '--glass-border': `rgba(${ink}, ${light ? 0.14 : 0.14})`,
       '--glass-sheen': light
         ? 'linear-gradient(180deg, rgba(255, 255, 255, 0.45), rgba(255, 255, 255, 0.08))'
@@ -1016,7 +1066,7 @@ const ComicCore = {
   bookOverrideGroupsActive, withoutBookOverrideGroup,
   imageFilterCss, gammaTableValues, trimBounds,
   turnDeltaForSide, boundaryAction, escapeAction, selectionRangeIds,
-  DELETABLE_KINDS, isDeletableKind, deleteConfirmModel,
+  DELETABLE_KINDS, isDeletableKind, isRenamableKind, deleteDisplayName, deleteConfirmModel,
   splitFileName, validateFileName, unifyTagFormat,
   applyRenamePattern, renamePreview, pasteNames, selectionSize,
   wheelPageSteps, duplicateStem, duplicateGroups,

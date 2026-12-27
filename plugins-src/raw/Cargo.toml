@@ -1,0 +1,18 @@
+[package]
+name = "viewshelf-plugin-raw"
+version = "2.8.0"
+edition = "2021"
+description = "ViewShelf RAW develop plugin (optional DLL)"
+
+[lib]
+name = "viewshelf_raw"
+crate-type = ["cdylib"]
+
+[dependencies]
+image = { version = "0.25", default-features = false, features = ["jpeg"] }
+
+[profile.release]
+lto = true
+codegen-units = 1
+strip = true
+opt-level = 3

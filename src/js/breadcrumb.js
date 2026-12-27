@@ -19,6 +19,9 @@ export function kindLabel(item) {
   }
   if (item.kind === 'unsupported') return `🚫 ${(item.ext || '').replace('.', '').toUpperCase()}`;
   if (item.kind === 'text') return `${item.ext === '.epub' ? '📗' : item.ext === '.docx' ? '📘' : item.ext === '.hwpx' ? '📙' : '📄'} ${(item.ext || '').replace('.', '').toUpperCase()}`;
+  if (item.kind === 'photo') return `🖼 ${(item.ext || '').replace('.', '').toUpperCase()}${item.pairedJpeg ? '+JPG' : ''}`;
+  if (item.kind === 'pdf') return `📄 PDF`;
+  if (item.kind === 'video') return `▶ ${(item.ext || '').replace('.', '').toUpperCase()}`;
   if (item.kind === 'archive') return `📕 ${(item.ext || '').replace('.', '').toUpperCase()}`;
   return t('kind.imageFolder');
 }

@@ -336,7 +336,13 @@ pub(crate) fn convert_jxl_to_png(src: &Path, dest: &Path) -> bool {
 
 /// Cache file for a page; JXL pages are served as transcoded PNG.
 pub(crate) fn page_dest(cache_root: &Path, key: &str, req: &PageRequest) -> PathBuf {
-    if ext_of(&req.entry) == ".jxl" {
+    if is_raw_name(&req.entry) {
+        // RAW archive page: served as its extracted JPEG preview.
+        cache_root
+            .join("pages")
+            .join(key)
+            .join(format!("page-{:06}.jpg", req.index))
+    } else if ext_of(&req.entry) == ".jxl" {
         cache_root
             .join("pages")
             .join(key)
@@ -621,6 +627,60 @@ pub(crate) fn maybe_downscale(original: &Path, max_dim: u32) -> (PathBuf, u64) {
 /// whose single-entry size is absurd is skipped, not fatal.
 /// `cancelled` aborts extraction promptly (user jumped elsewhere).
 /// `nested_entry` addresses an archive inside `archive` (see Item).
+/// Extract a RAW file's embedded JPEG preview to `dest`
+/// (archive RAW pages + folder RAW pages share this).
+pub(crate) fn convert_raw_preview(src: &Path, dest: &Path) -> bool {
+    let Some(preview) = raw_preview(src) else { return false };
+    if let Some(parent) = dest.parent() {
+        let _ = fs::create_dir_all(parent);
+    }
+    let tmp = dest.with_extension(format!("tmp-{}", std::process::id()));
+    if fs::write(fs_path(&tmp), &preview.jpeg).is_err() {
+        return false;
+    }
+    let _ = fs::remove_file(fs_path(dest));
+    fs::rename(fs_path(&tmp), fs_path(dest)).is_ok()
+}
+
+/// Cached preview/render JPEG for one photo file: plugin develop
+/// when the RAW plugin is installed, embedded preview otherwise.
+/// Cache key includes the source fingerprint + plugin presence,
+/// so installing the plugin upgrades quality without stale hits.
+pub fn photo_page_jpeg(
+    src: &Path,
+    cache_root: &Path,
+) -> Option<PathBuf> {
+    let plugin = plugin_available("raw");
+    let key = fnv1a_hex(&format!(
+        "{}|{}",
+        cache_key(src),
+        if plugin { "plugin" } else { "preview" }
+    ));
+    let dest = cache_root.join("raw").join(format!("{key}.jpg"));
+    if fs::metadata(&dest).map(|m| m.len() > 0).unwrap_or(false) {
+        touch_page(&dest);
+        return Some(dest);
+    }
+    if plugin {
+        if let Ok(bytes) = plugin_render("raw", src, 0) {
+            if let Some(parent) = dest.parent() {
+                let _ = fs::create_dir_all(parent);
+            }
+            let tmp = dest.with_extension(format!("tmp-{}", std::process::id()));
+            if fs::write(fs_path(&tmp), &bytes).is_ok() {
+                let _ = fs::remove_file(fs_path(&dest));
+                if fs::rename(fs_path(&tmp), fs_path(&dest)).is_ok() {
+                    touch_page(&dest);
+                    return Some(dest);
+                }
+            }
+            let _ = fs::remove_file(fs_path(&tmp));
+        }
+        // Plugin render failed: preview still beats a blank page.
+    }
+    convert_raw_preview(src, &dest).then_some(dest)
+}
+
 pub fn get_archive_pages_nested(
     archive: &Path,
     cache_root: &Path,
@@ -628,6 +688,67 @@ pub fn get_archive_pages_nested(
     nested_entry: Option<&str>,
     cancelled: &dyn Fn() -> bool,
 ) -> Result<Vec<PageResult>, String> {
+    // PDF book: pages render through the PDF plugin on demand.
+    if is_pdf_name(&archive.to_string_lossy()) {
+        let mut out = Vec::new();
+        for req in requests.iter().take(128) {
+            if cancelled() {
+                return Err("취소됨".to_string());
+            }
+            let key = fnv1a_hex(&format!("{}|pdf|{}", cache_key(archive), req.index));
+            let dest = cache_root.join("pdf").join(format!("{key}.jpg"));
+            if fs::metadata(&dest).map(|m| m.len() > 0).unwrap_or(false) && !req.force {
+                touch_page(&dest);
+                out.push(PageResult::served(req.index, dest));
+                continue;
+            }
+            match plugin_render("pdf", archive, req.index as u32) {
+                Ok(bytes) => {
+                    if let Some(parent) = dest.parent() {
+                        let _ = fs::create_dir_all(parent);
+                    }
+                    let tmp = dest.with_extension(format!("tmp-{}", std::process::id()));
+                    if fs::write(fs_path(&tmp), &bytes).is_ok() {
+                        let _ = fs::remove_file(fs_path(&dest));
+                        if fs::rename(fs_path(&tmp), fs_path(&dest)).is_ok() {
+                            touch_page(&dest);
+                            out.push(PageResult::served(req.index, dest));
+                            continue;
+                        }
+                    }
+                    let _ = fs::remove_file(fs_path(&tmp));
+                }
+                Err(code) => return Err(code),
+            }
+        }
+        return Ok(out);
+    }
+    // Photo book: entry carries the source photo path (same
+    // folder as the opened photo; anything else is refused).
+    if is_raw_name(&archive.to_string_lossy()) {
+        let parent = archive.parent().map(|p| p.to_path_buf());
+        let mut out = Vec::new();
+        for req in requests.iter().take(128) {
+            if cancelled() {
+                return Err("취소됨".to_string());
+            }
+            let src = Path::new(&req.entry);
+            if src.parent().map(|p| p.to_path_buf()) != parent
+                || !(is_raw_name(&req.entry) || is_image_name(&req.entry))
+            {
+                continue;
+            }
+            let served = if is_raw_name(&req.entry) {
+                photo_page_jpeg(src, cache_root)
+            } else {
+                Some(src.to_path_buf())
+            };
+            if let Some(path) = served {
+                out.push(PageResult::served(req.index, path));
+            }
+        }
+        return Ok(out);
+    }
     let effective = match nested_entry {
         Some(chain) if !chain.is_empty() => {
             materialize_nested(archive, &split_chain(chain), cache_root, cancelled, false, MAX_NESTED_BYTES)?
@@ -678,7 +799,7 @@ pub fn get_archive_pages(
         if req.index >= MAX_ARCHIVE_PAGES
             || req.size > MAX_SINGLE_PAGE_BYTES
             || req.entry.len() > 4096
-            || !is_image_name(&req.entry)
+            || !(is_image_name(&req.entry) || is_raw_name(&req.entry))
             || is_skipped_name(&req.entry)
         {
             continue; // absurd single entry: skip the page, keep the book
@@ -694,6 +815,20 @@ pub fn get_archive_pages(
             }
             if let Some(max_dim) = req.max_dim {
                 let _ = fs::remove_file(fs_path(&downscale_dest(&dest, max_dim)));
+            }
+        } else if is_raw_name(&req.entry) {
+            if fs::metadata(&dest).map(|m| m.len() > 0).unwrap_or(false) {
+                touch_page(&dest);
+                available.push(PageResult::served(req.index, dest));
+                continue;
+            }
+            let original = page_cache_file(cache_root, &key, req.index, &req.entry);
+            if cached_page(&original, req.size) {
+                if convert_raw_preview(&original, &dest) {
+                    touch_page(&dest);
+                    available.push(PageResult::served(req.index, dest));
+                    continue;
+                }
             }
         } else if ext_of(&req.entry) == ".jxl" {
             if fs::metadata(&dest).map(|m| m.len() > 0).unwrap_or(false) {
@@ -805,6 +940,11 @@ pub fn get_archive_pages(
             if let Some(extracted) = extracted {
                 promoted_bytes = promoted_bytes.saturating_add(req.size);
                 let dest = page_dest(cache_root, &key, req);
+                if is_raw_name(&req.entry) && convert_raw_preview(&extracted, &dest) {
+                    touch_page(&dest);
+                    available.push(PageResult::served(req.index, dest));
+                    continue;
+                }
                 if ext_of(&req.entry) == ".jxl" && convert_jxl_to_png(&extracted, &dest) {
                     touch_page(&dest);
                     available.push(PageResult::served(req.index, dest));

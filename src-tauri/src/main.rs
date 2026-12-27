@@ -95,6 +95,15 @@ fn default_settings() -> Value {
         "keyboardScrollPct": 45,
         "menuPinned": false,
         "libraryThumbSize": 170,
+        "cullAutoAdvance": true,
+        "cullWriteXmp": true,
+        "cullPairDelete": true,
+        "exifOverlay": false,
+        "histogram": false,
+        "pluginNoticeRawDismissed": false,
+        "pluginNoticePdfDismissed": false,
+        "autoUpdateCheck": true,
+        "convertDismissedPaths": [],
     })
 }
 
@@ -385,7 +394,7 @@ const LOG_TOKENS: &[&str] = &[
     "selfcheck", "cache_writable", "temp_writable", "seven_unpacked",
     "seven_runs", "thumbs", "cleared", "count", "ui", "log", "opened",
     "by", "user", "clear_cache", "ok", "event", "init_failed",
-    "delete", "reveal", "rename",
+    "delete", "reveal", "rename", "plugin", "photo", "mark", "download", "installed", "rejected",
     "save_settings_failed", "page_extract_failed", "open_failed", "integrity",
     // Thumbnail failure meta (cover.rs log_thumb_failure) and the
     // archive entry-list command.
@@ -402,7 +411,7 @@ const LOG_KEYS: &[&str] = &[
     // Wheel no-turn meta (stage.js): state enums/numbers only.
     "reason", "mode", "fit", "spread", "dir", "zoom", "deltaY", "deltaX",
     "deltaMode", "accum", "page", "pages", "armed", "anim", "focus", "ui",
-    "thumb", "settings", "streak", "steps", "scrollTop", "scrollMax",
+    "thumb", "settings", "streak", "steps", "scrollTop", "scrollMax", "plugin", "rating", "flag",
 ];
 
 fn sanitize_log(msg: &str) -> String {
@@ -724,6 +733,18 @@ fn open_support_link() {
     shell_open("https://www.buymeacoffee.com/perhapsspy");
 }
 
+/// Play a video file with the OS default player. Extension and
+/// existence are validated; the frontend cannot open arbitrary
+/// programs through this.
+#[tauri::command]
+fn open_video(path: String) -> Result<(), String> {
+    if !crate::core::is_video_name(&path) || !Path::new(&path).is_file() {
+        return Err("unsupported".to_string());
+    }
+    shell_open(&path);
+    Ok(())
+}
+
 fn exe_path_string() -> String {
     std::env::current_exe()
         .map(|p| p.to_string_lossy().into_owned())
@@ -923,6 +944,9 @@ fn allow_asset_path(app: &AppHandle, path: &Path) {
 
 #[tauri::command]
 fn get_initial_state(state: State<'_, AppState>, window: WebviewWindow) -> Value {
+    // Frontend handshake reached: this version started fine, so
+    // a pending update's rollback copy (.exe.old) can be dropped.
+    library::confirm_update_start();
     json!({
         "settings": state.settings.lock().unwrap_or_else(|e| e.into_inner()).clone(),
         "initialTarget": state.initial_target.lock().unwrap_or_else(|e| e.into_inner()).clone(),
@@ -945,7 +969,7 @@ fn save_settings(state: State<'_, AppState>, partial: Value) -> Value {
     if let (Some(dst), Some(src)) = (settings.as_object_mut(), partial.as_object()) {
         for (k, v) in src {
             if matches!(k.as_str(), "lastFolder" | "savedPasswords" | "librarySort"
-                | "contextMenuRegistered" | "contextMenuCommand" | "autoUpdateCheck"
+                | "contextMenuRegistered" | "contextMenuCommand"
                 | "filenameEncoding") {
                 // Removed/plaintext-password keys: never persist.
                 // Passwords go through remember_password (DPAPI).
@@ -1373,6 +1397,8 @@ fn start_scan(
                 &cancelled,
                 if rail_order { Some(&on_enumerated) } else { None },
                 &mut |items| {
+                    let mut items = items.to_vec();
+                    library::decorate_photo_marks(&mut items);
                     if rail_order {
                         all_items.extend(items.iter().cloned());
                     }
@@ -1994,7 +2020,234 @@ fn restore_window_state(window: &WebviewWindow, saved: &Value) {
     }
 }
 
+
+/* ---------------- photo culling + plugins (v2.8.0) ---------------- */
+
+#[tauri::command]
+async fn get_photo_marks(paths: Vec<String>) -> Value {
+    tauri::async_runtime::spawn_blocking(move || {
+        let capped: Vec<String> = paths.into_iter().take(100_000).collect();
+        let marks = db::photo_marks_for(&capped);
+        let mut out = serde_json::Map::new();
+        for (path, (rating, flag)) in marks {
+            out.insert(path, json!({ "rating": rating, "flag": flag }));
+        }
+        // XMP fallback for paths the DB does not know yet.
+        for path in &capped {
+            if !out.contains_key(path) {
+                if let Some(mark) =
+                    library::read_xmp_mark(std::path::Path::new(path))
+                {
+                    db::save_photo_mark(path, mark.rating, mark.flag);
+                    out.insert(path.clone(),
+                        json!({ "rating": mark.rating, "flag": mark.flag }));
+                }
+            }
+        }
+        Value::Object(out)
+    })
+    .await
+    .unwrap_or_else(|_| json!({}))
+}
+
+#[tauri::command]
+async fn set_photo_mark(
+    path: String,
+    rating: i32,
+    flag: String,
+    write_xmp: Option<bool>,
+    flag_changed: Option<bool>,
+) -> Value {
+    tauri::async_runtime::spawn_blocking(move || {
+        if !valid_path_arg(&path) {
+            return json!({ "ok": false, "errorKind": "other" });
+        }
+        // Rating 0..=5 always; reject lives only in the flag.
+        let (rating, flag) = library::normalize_mark(rating, &flag);
+        db::save_photo_mark(&path, rating, flag);
+        let mut xmp_ok = true;
+        if write_xmp.unwrap_or(true) {
+            // Label is touched only on an explicit pick/reject
+            // change; rating-only writes preserve foreign labels.
+            let label_change = if flag_changed.unwrap_or(false) {
+                Some(flag)
+            } else {
+                None
+            };
+            xmp_ok = library::write_xmp_mark(
+                std::path::Path::new(&path),
+                library::PhotoMark { rating, flag },
+                label_change,
+            ).is_ok();
+        }
+        log_line(&format!("photo mark rating={rating} flag={}", if flag.is_empty() { "none" } else { flag }));
+        json!({ "ok": true, "xmpOk": xmp_ok })
+    })
+    .await
+    .unwrap_or_else(|_| json!({ "ok": false, "errorKind": "other" }))
+}
+
+#[tauri::command]
+async fn get_exif(path: String) -> Value {
+    tauri::async_runtime::spawn_blocking(move || {
+        if !valid_path_arg(&path) {
+            return json!(null);
+        }
+        match library::photo_exif(std::path::Path::new(&path)) {
+            Some(exif) => json!({
+                "summary": exif.summary(),
+                "make": exif.make, "model": exif.model, "lens": exif.lens,
+                "iso": exif.iso, "fNumber": exif.f_number,
+                "exposure": exif.exposure, "focalMm": exif.focal_mm,
+                "takenAt": exif.taken_at,
+                "width": exif.width, "height": exif.height,
+            }),
+            None => json!(null),
+        }
+    })
+    .await
+    .unwrap_or_else(|_| json!(null))
+}
+
+/// Full-size image path for one photo (compare view): RAW goes
+/// through preview/develop conversion into the cache, plain
+/// images serve in place.
+#[tauri::command]
+async fn get_photo_image(app: AppHandle, path: String) -> Value {
+    let app2 = app.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        if !valid_path_arg(&path) {
+            return json!({ "ok": false });
+        }
+        let p = std::path::Path::new(&path);
+        if library::is_raw_name(&path) {
+            match library::photo_page_jpeg(p, &cache_root()) {
+                Some(jpeg) => {
+                    allow_asset_path(&app2, &jpeg);
+                    json!({ "ok": true, "path": jpeg.to_string_lossy() })
+                }
+                None => json!({ "ok": false }),
+            }
+        } else {
+            allow_asset_path(&app2, p);
+            json!({ "ok": true, "path": path })
+        }
+    })
+    .await
+    .unwrap_or_else(|_| json!({ "ok": false }))
+}
+
+#[tauri::command]
+async fn plugin_status() -> Value {
+    tauri::async_runtime::spawn_blocking(|| {
+        let items: Vec<Value> = library::all_plugin_status()
+            .iter()
+            .map(|status| {
+                json!({
+                    "kind": status.kind,
+                    "state": status.state,
+                    "installed": status.state == "installed",
+                    "sha256": status.sha256,
+                    "apiVersion": status.api_version,
+                    "detail": status.detail,
+                })
+            })
+            .collect();
+        json!(items)
+    })
+    .await
+    .unwrap_or_else(|_| json!([]))
+}
+
+/// In-app plugin download. Network happens only here, only on
+/// the user's click; progress goes out as "plugin-progress"
+/// events {kind, stage}.
+#[tauri::command]
+async fn download_plugin(app: AppHandle, kind: String) -> Value {
+    tauri::async_runtime::spawn_blocking(move || {
+        if kind != "raw" && kind != "pdf" {
+            return json!({ "ok": false, "errorKind": "plugin_unknown" });
+        }
+        let app2 = app.clone();
+        let kind2 = kind.clone();
+        let result = library::download_plugin(&kind, &cache_root(), &move |stage| {
+            let _ = app2.emit(
+                "plugin-progress",
+                json!({ "kind": kind2, "stage": stage }),
+            );
+        });
+        match result {
+            Ok(done) => json!({
+                "ok": true, "kind": done.kind,
+                "sha256": done.sha256, "version": done.version,
+            }),
+            Err(error_kind) => json!({ "ok": false, "errorKind": error_kind }),
+        }
+    })
+    .await
+    .unwrap_or_else(|_| json!({ "ok": false, "errorKind": "plugin_install_failed" }))
+}
+
+#[tauri::command]
+async fn check_update() -> Value {
+    tauri::async_runtime::spawn_blocking(|| {
+        match library::check_update(env!("CARGO_PKG_VERSION"), &cache_root()) {
+            Ok(v) => v,
+            Err(code) => json!({ "available": false, "errorKind": code,
+                                  "current": env!("CARGO_PKG_VERSION") }),
+        }
+    }).await.unwrap_or_else(|_| json!({ "available": false }))
+}
+
+#[tauri::command]
+async fn download_update(app: AppHandle) -> Value {
+    tauri::async_runtime::spawn_blocking(move || {
+        let app2 = app.clone();
+        let staged = library::download_update(
+            env!("CARGO_PKG_VERSION"), &cache_root(), &move |stage| {
+                let _ = app2.emit("plugin-progress",
+                    json!({ "kind": "update", "stage": stage }));
+            });
+        match staged {
+            Ok(path) => match library::apply_update_and_restart(&path) {
+                Ok(()) => json!({ "ok": true }),
+                Err(code) => json!({ "ok": false, "errorKind": code }),
+            },
+            Err(code) => json!({ "ok": false, "errorKind": code }),
+        }
+    }).await.unwrap_or_else(|_| json!({ "ok": false, "errorKind": "update_failed" }))
+}
+
+#[tauri::command]
+async fn convert_archive(app: AppHandle, item: Item) -> Value {
+    tauri::async_runtime::spawn_blocking(move || {
+        let app2 = app.clone();
+        match library::convert_archive(&item, &cache_root(), &move |pct| {
+            let _ = app2.emit("convert-progress", json!({ "percent": pct }));
+        }) {
+            Ok(v) => { let mut v = v; v["ok"] = json!(true); v }
+            Err(code) => json!({ "ok": false, "errorKind": code }),
+        }
+    }).await.unwrap_or_else(|_| json!({ "ok": false, "errorKind": "convert_failed" }))
+}
+
+#[tauri::command]
+fn cancel_convert() { library::cancel_convert(); }
+
+/// Conversion confirmation data (non-image count, encryption)
+/// or the refusal token, before anything is replaced.
+#[tauri::command]
+async fn convert_preview(item: Item) -> Value {
+    tauri::async_runtime::spawn_blocking(move || {
+        match library::convert_preview(&item) {
+            Ok(v) => v,
+            Err(code) => json!({ "ok": false, "errorKind": code }),
+        }
+    }).await.unwrap_or_else(|_| json!({ "ok": false, "errorKind": "convert_failed" }))
+}
+
 fn main() {
+    library::cleanup_old_exe();
     // Library code logs thumbnail-failure meta through this sink
     // (it cannot call log_line directly; see core::emit_log).
     core::set_log_sink(log_line);
@@ -2016,6 +2269,7 @@ fn main() {
         }
     }
     library::prepare_cache_root(&cache_root());
+    library::set_plugins_base(&config_dir());
     let argv: Vec<String> = std::env::args().collect();
     // No auto-open of the last folder: start empty unless a path was
     // passed on the command line (Explorer context menu / drag-drop).
@@ -2078,6 +2332,7 @@ fn main() {
             log_event,
             open_log,
             open_support_link,
+            open_video,
             set_filename_encoding,
             submit_password,
             set_session_passwords,
@@ -2099,6 +2354,17 @@ fn main() {
             delete::delete_items,
             delete::reveal_in_explorer,
             rename::rename_items,
+            get_photo_marks,
+            set_photo_mark,
+            get_exif,
+            get_photo_image,
+            plugin_status,
+            download_plugin,
+            check_update,
+            download_update,
+            convert_archive,
+            cancel_convert,
+            convert_preview,
         ])
         .setup(move |app| {
             // Legacy thumbnail migration + cache prune: background

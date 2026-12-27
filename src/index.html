@@ -9,9 +9,11 @@
   <!-- Library view -->
   <section id="libraryView" class="view hidden">
     <header id="libraryBar">
+      <button id="libHomeBtn" class="bar-btn" title="시작 화면" aria-label="시작 화면" data-i18n-title="library.home" data-i18n-aria="library.home">⌂</button>
       <button id="libOpenFolderBtn" class="bar-btn" title="폴더 열기 (Ctrl+Shift+O)" aria-label="폴더 열기" data-i18n-title="library.openFolderTitle" data-i18n-aria="library.openFolder">📁 <span data-i18n="library.openShort">열기</span></button>
       <button id="libUpBtn" class="bar-btn" title="상위 폴더 (Esc)" aria-label="상위 폴더 (Esc)" data-i18n-title="library.upTitle" data-i18n-aria="library.upTitle" disabled>⬆</button>
       <nav id="breadcrumb"></nav>
+      <button id="libFolderModeBtn" class="bar-btn hidden" title="콜렉션으로 보기">▦ 콜렉션</button>
       <input id="searchInput" type="search" maxlength="512" placeholder="제목·분류 검색 (Ctrl+F)" aria-label="목록 검색" data-i18n-aria="library.searchAria"><span id="searchCount" class="dim"></span>
       <div class="bar-menu-wrap">
         <button id="basisSortBtn" class="bar-btn" aria-haspopup="true" aria-expanded="false" title="보기 기준·정렬 (B)" data-i18n-title="basis.sortShortcutTitle">제목 · 오름차순 ▾</button>
@@ -33,7 +35,7 @@
       </div>
       <span id="scanStatus" class="hidden"><span id="scanStatusText"></span>
         <button id="scanCancelBtn" class="bar-btn" title="읽기 취소 (Esc)" data-i18n="common.cancel" data-i18n-title="scan.cancelTitle">취소</button></span>
-      <span id="selectionBar" class="hidden"><span id="selectionCount"></span><button id="selectionRenameBtn" class="bar-btn" title="이름 바꾸기 (F2)" data-i18n="menu.rename" data-i18n-title="selection.renameTitle">이름 바꾸기</button><button id="selectionDeleteBtn" class="bar-btn danger-text" title="삭제 (Del)" data-i18n="menu.delete" data-i18n-title="selection.deleteTitle">삭제</button><button id="selectionClearBtn" class="bar-btn" title="선택 해제 (Esc)" data-i18n="selection.clearShort" data-i18n-title="selection.clearTitle">해제</button></span>
+      <span id="selectionBar" class="hidden"><span id="selectionCount"></span><span id="selectionCullBtns"><button id="selectionRate5Btn" class="bar-btn" title="별점 5 (5)">★5</button><button id="selectionRate4Btn" class="bar-btn" title="별점 4 (4)">★4</button><button id="selectionRate3Btn" class="bar-btn" title="별점 3 (3)">★3</button><button id="selectionRate0Btn" class="bar-btn" title="별점 지우기 (0)">★0</button><button id="selectionPickBtn" class="bar-btn cull-icon-btn" title="픽 (P)" aria-label="픽" data-i18n-aria="cull.pick">⚑</button><button id="selectionRejectBtn" class="bar-btn cull-icon-btn" title="리젝트 (X)" aria-label="리젝트" data-i18n-aria="cull.reject">✕</button><button id="selectionCompareBtn" class="bar-btn" title="비교 (C)" data-i18n="cull.compareShort">비교</button></span><button id="selectionRenameBtn" class="bar-btn" title="이름 바꾸기 (F2)" data-i18n="menu.rename" data-i18n-title="selection.renameTitle">이름 바꾸기</button><button id="selectionDeleteBtn" class="bar-btn danger-text" title="삭제 (Del)" data-i18n="menu.delete" data-i18n-title="selection.deleteTitle">삭제</button><button id="selectionClearBtn" class="bar-btn" title="선택 해제 (Esc)" data-i18n="selection.clearShort" data-i18n-title="selection.clearTitle">해제</button></span>
       <div class="bar-menu-wrap">
         <button id="libMoreBtn" class="bar-btn" aria-haspopup="true" aria-expanded="false" title="더보기 (.)" aria-label="더보기" data-i18n-title="common.moreTitle" data-i18n-aria="common.more">⋯</button>
         <div id="libMoreMenu" class="bar-menu hidden">
@@ -47,6 +49,12 @@
       <button id="libFullscreenBtn" class="bar-btn" title="전체화면 (F)" aria-label="전체화면" data-i18n-title="reader.fullscreenTitle" data-i18n-aria="reader.fullscreen" aria-pressed="false">⛶</button>
       <button id="libSettingsBtn" class="bar-btn" title="설정 (Ctrl+,)" aria-label="설정" data-i18n-title="settings.openShortcutTitle" data-i18n-aria="settings.openTitle">⚙</button>
     </header>
+    <div id="cullBar" class="hidden">
+      <div id="filterChips" role="group" aria-label="컬링 필터"></div>
+      <span class="cull-bar-sep" aria-hidden="true"></span>
+      <button id="cullCompareBtn" class="filter-chip" title="비교 보기 (C)" data-i18n="cull.compare" data-i18n-title="cull.compare">비교 보기 (C)</button>
+      <span id="cullCompareHint" class="dim"></span>
+    </div>
     <div id="libraryBody">
     <main id="libraryMain">
       <div id="libraryLoading" class="library-loading hidden" role="status"></div>
@@ -92,6 +100,7 @@
     <header id="readerTopBar" class="floating-bar top">
       <button id="backBtn" class="bar-btn icon-btn" title="목록으로 (Esc)" aria-label="목록으로" data-i18n-title="reader.backTitle" data-i18n-aria="reader.back">←</button>
       <div id="readerTitle"></div>
+      <button id="readerFolderModeBtn" class="bar-btn hidden" title="목록 탐색으로 보기">☰ 목록</button>
       <div class="bar-spacer"></div>
       <button id="modeBtn" class="bar-btn icon-btn" title="읽기 모드 전환 (M)" aria-label="읽기 모드 전환 (M)" data-i18n-title="reader.modeTitle" data-i18n-aria="reader.modeTitle"></button>
       <button id="spreadBtn" class="bar-btn icon-btn" title="한 장/두 장 펼침 (D)" aria-label="한 장/두 장 펼침 (D)" data-i18n-title="reader.spreadTitle" data-i18n-aria="reader.spreadTitle"></button>
@@ -105,8 +114,17 @@
           <button id="thumbBtn" class="bar-menu-item" title="썸네일 (T)" data-i18n-title="reader.thumbsTitle">▦ <span data-i18n="reader.thumbs">썸네일</span></button>
           <button id="readerRevealBtn" class="bar-menu-item" title="탐색기에서 위치 열기 (Shift+E)" data-i18n-title="reader.revealTitle">📂 <span data-i18n="reader.revealInExplorer">탐색기에서 위치 열기</span></button>
           <button id="archiveContentsBtn" class="bar-menu-item" title="압축파일 내용 보기 (E)" data-i18n-title="reader.archiveContentsTitle">🗂 <span data-i18n="reader.archiveContents">압축파일 내용 보기</span></button>
+          <button id="menuConvertBtn" class="bar-menu-item hidden" title="빠른 형태로 교체" data-i18n-title="convert.menu">⇄ <span data-i18n="convert.menu">빠른 형태로 교체</span></button>
           <button id="tocBtn" class="bar-menu-item hidden" title="목차 (C)" data-i18n-title="reader.tocTitle">☰ <span data-i18n="reader.toc">목차</span></button>
           <button id="readerInfoBtn" class="bar-menu-item hidden" title="정보" data-i18n-title="reader.infoTitle">ℹ <span data-i18n="reader.info">정보</span></button>
+          <div class="bar-menu-sep" data-cull-menu></div>
+          <div class="bar-menu-label" data-cull-menu data-i18n="cull.barTitle">사진 컬링</div>
+          <button id="menuRate5Btn" class="bar-menu-item" data-cull-menu title="별점 5 (5)">★★★★★ <span>별점 5</span></button>
+          <button id="menuRate3Btn" class="bar-menu-item" data-cull-menu title="별점 3 (3)">★★★ <span>별점 3</span></button>
+          <button id="menuPickBtn" class="bar-menu-item" data-cull-menu title="픽 (P)">⚑ <span data-i18n="cull.pick">픽</span> (P)</button>
+          <button id="menuRejectBtn" class="bar-menu-item" data-cull-menu title="리젝트 (X)">✕ <span data-i18n="cull.reject">리젝트</span> (X)</button>
+          <button id="menuCompareBtn" class="bar-menu-item" data-cull-menu title="비교 보기 (C)">▦ <span data-i18n="cull.compare">비교 보기 (C)</span></button>
+          <button id="menuDevelopBtn" class="bar-menu-item" data-cull-menu title="정식 현상 플러그인">⬇ <span data-i18n="plugin.develop">정식 현상</span></button>
           <div class="bar-menu-sep"></div>
           <div class="bar-menu-label" data-i18n="bookSettings.title">이 책 설정</div>
           <div class="book-setting-group">
@@ -159,6 +177,7 @@
               <option value="sepia" data-i18n="textTheme.sepia">세피아</option>
             </select></label>
           <button id="bookSettingsResetAll" class="bar-menu-item" title="이 책 설정 초기화" data-i18n-title="bookSettings.resetAll" disabled><span data-i18n="bookSettings.resetAll">이 책 설정 초기화</span></button>
+          <button id="readerDeleteBtn" class="bar-menu-item danger-text" title="삭제 (Del)" data-i18n-title="selection.deleteTitle">🗑 <span data-i18n="menu.delete">삭제</span></button>
           <button id="pinBtn" class="bar-menu-item" title="메뉴 고정" data-i18n-title="reader.pinTitle" aria-pressed="false">📌 <span data-i18n="reader.pinTitle">메뉴 고정</span></button>
         </div>
       </div>
@@ -175,11 +194,27 @@
       <button id="nextVolumeBtn" class="bar-btn icon-btn" title="다음 권/화 ( ] )" aria-label="다음 권/화" data-i18n-title="reader.nextVolumeTitle" data-i18n-aria="reader.nextVolume">⏭</button>
     </footer>
 
+    <div id="readerCullBar" class="hidden" role="group" aria-label="사진 평가">
+      <span id="rawStateBadge" class="hidden"></span>
+      <span class="cull-rate-group" role="radiogroup" aria-label="별점">
+        <button class="cull-star" data-rate="1" title="별점 1 (1)">★</button><button class="cull-star" data-rate="2" title="별점 2 (2)">★</button><button class="cull-star" data-rate="3" title="별점 3 (3)">★</button><button class="cull-star" data-rate="4" title="별점 4 (4)">★</button><button class="cull-star" data-rate="5" title="별점 5 (5)">★</button><button class="cull-star-clear" data-rate="0" title="별점 지우기 (0)">✕</button>
+      </span>
+      <button id="readerPickBtn" class="cull-flag-btn cull-icon-btn" title="픽 (P)" aria-label="픽" data-i18n-aria="cull.pick">⚑</button>
+      <button id="readerRejectBtn" class="cull-flag-btn cull-icon-btn" title="리젝트 (X)" aria-label="리젝트" data-i18n-aria="cull.reject">✕</button>
+      <button id="readerCompareBtn" class="cull-flag-btn" title="다음 사진과 비교" data-i18n="cull.compareShort" data-i18n-title="cull.compareNext">비교</button>
+      <button id="rawDevelopBtn" class="cull-flag-btn cull-icon-btn primary-btn hidden" title="정식 현상" aria-label="정식 현상" data-i18n-title="plugin.develop" data-i18n-aria="plugin.develop">◐</button>
+    </div>
+    <div id="readerMark" class="hidden" aria-hidden="true"></div>
+    <div id="exifOverlay" class="hidden"></div>
+    <canvas id="histogramCanvas" class="hidden" width="192" height="64"></canvas>
     <div id="thumbDrawer" class="hidden"></div>
     <div id="tocOverlay" class="hidden"><div id="tocBox"><header><h2 data-i18n="reader.toc">목차</h2><button id="tocCloseBtn" class="bar-btn" title="목차 닫기 (Esc)" aria-label="목차 닫기 (Esc)" data-i18n-title="reader.closeTocTitle" data-i18n-aria="reader.closeTocTitle">✕</button></header><div id="tocList"></div></div></div>
     <div id="infoOverlay" class="hidden" role="dialog" aria-modal="true"><div id="infoBox"><header><h2 data-i18n="reader.info">정보</h2><button id="infoCloseBtn" class="bar-btn" title="정보 닫기 (Esc)" aria-label="정보 닫기 (Esc)" data-i18n-title="reader.closeInfoTitle" data-i18n-aria="reader.closeInfoTitle">✕</button></header><div id="infoBody"></div></div></div>
     <div id="pageLoading" class="hidden" data-i18n="reader.pageLoading">페이지 불러오는 중…</div>
   </section>
+
+  <div id="pluginNotice" class="hidden" role="status"></div>
+  <div id="compareOverlay" class="hidden" tabindex="-1" role="dialog" aria-modal="true"></div>
 
   <!-- Settings panel -->
   <aside id="settingsPanel" class="hidden">
@@ -457,6 +492,55 @@
     </div>
     <div class="setting-actions">
       <button id="clearThumbsBtn" title="썸네일 캐시 비우기" data-i18n-title="settings.clearThumbs" class="bar-btn danger-action" data-i18n="settings.clearThumbs">썸네일 캐시 비우기</button>
+    </div>
+    </div>
+    <div class="settings-section" data-cat="advanced">
+    <h3 class="setting-group" data-i18n="group.culling">사진 컬링</h3>
+    <div class="setting-row">
+      <label data-i18n="settings.cullAutoAdvance">별점 후 자동 다음 장</label>
+      <input id="setCullAutoAdvance" type="checkbox">
+    </div>
+    <div class="setting-row">
+      <label data-i18n="settings.cullWriteXmp">XMP 사이드카에 별점 저장</label>
+      <input id="setCullWriteXmp" type="checkbox">
+    </div>
+    <div class="setting-row">
+      <label data-i18n="settings.cullPairDelete">RAW 삭제 시 짝 JPG 함께 삭제</label>
+      <input id="setCullPairDelete" type="checkbox">
+    </div>
+    <div class="setting-row">
+      <label data-i18n="settings.exifOverlay">EXIF 한 줄 오버레이</label>
+      <input id="setExifOverlay" type="checkbox">
+    </div>
+    <div class="setting-row">
+      <label data-i18n="settings.histogram">히스토그램 표시</label>
+      <input id="setHistogram" type="checkbox">
+    </div>
+    <h3 class="setting-group" data-i18n="group.plugins">플러그인</h3>
+    <p class="dim" data-i18n="plugin.settingsDesc">RAW/PDF 선택 플러그인. 다운로드 클릭 시에만 네트워크 사용.</p>
+    <div class="setting-row">
+      <label data-i18n="plugin.rawName">RAW 현상 플러그인</label>
+      <span id="pluginRawState" class="dim"></span>
+      <button id="pluginRawBtn" class="bar-btn" title="RAW 현상 플러그인" data-i18n="plugin.download" data-i18n-title="plugin.rawName">다운로드</button>
+    </div>
+    <div class="setting-row">
+      <label data-i18n="plugin.pdfName">PDF 플러그인</label>
+      <span id="pluginPdfState" class="dim"></span>
+      <button id="pluginPdfBtn" class="bar-btn" title="PDF 플러그인" data-i18n="plugin.download" data-i18n-title="plugin.pdfName">다운로드</button>
+    </div>
+    <div class="setting-row">
+      <label><span data-i18n="update.autoCheck">시작 시 업데이트 확인</span></label>
+      <input type="checkbox" id="setAutoUpdateCheck" title="시작 시 업데이트 확인">
+    </div>
+    <div class="setting-row">
+      <label data-i18n="update.title">앱 업데이트</label>
+      <span id="updateState" class="dim"></span>
+      <button id="updateCheckBtn" class="bar-btn" title="앱 업데이트" data-i18n="update.check" data-i18n-title="update.title">확인</button>
+      <button id="updateDownloadBtn" class="bar-btn primary-btn hidden" title="앱 업데이트" data-i18n="update.install" data-i18n-title="update.title">업데이트</button>
+    </div>
+    <p class="dim" id="pluginSettingsProgress"></p>
+    <div class="setting-actions">
+      <button id="pluginNoticeResetBtn" class="bar-btn" title="플러그인 안내 다시 보기" data-i18n="plugin.noticeReset" data-i18n-title="plugin.noticeReset">플러그인 안내 다시 보기</button>
     </div>
     </div>
     <div class="settings-section" data-cat="advanced">

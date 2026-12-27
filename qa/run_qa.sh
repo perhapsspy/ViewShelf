@@ -85,6 +85,8 @@ check "분할 7z .001" split.7z.001 "GET_PAGES OK 3"
 check_absent "분할 part2 스캔에서 숨김" split-rar.part1.rar "archive:split-rar.part2"
 check "중첩 아카이브 챕터(zip 안 zip 2개)" nested-chapters.zip "chapters=2"
 check "중첩 아카이브 혼합(이미지+zip)" nested-mixed.zip "chapters=2"
+check "중첩 같은이름+info.txt 바로 열기" "이미지콜렉션.zip" "type=book pages=3 chapters=0"
+check "같은 이름 중첩 zip+info.txt 한 번에 열림" "이미지콜렉션.zip" "GET_PAGES OK 3"
 check "TAR" book.tar "GET_PAGES OK 3"
 check "TAR.GZ" book.tar.gz "GET_PAGES OK 3"
 check "TAR.XZ" book.tar.xz "GET_PAGES OK 3"
@@ -142,6 +144,28 @@ for expect in "DBTEST enc-roundtrip=true" "DBTEST plain-absent=true" \
   fi
 done
 rm -rf cache-dbtest
+
+# ---- v2.8.0 photo/PDF/plugin ----
+photo_out=$(timeout 120 ./target/debug/qa photo-test "$PWD/fixtures" "$PWD/cache-phototest" 2>&1)
+for expect in "PHOTOTEST scan photos=3 paired=1" \
+  "PHOTOTEST preview ok=true w=1200 h=800" \
+  "PHOTOTEST jpeg-exif ok=true" \
+  "PHOTOTEST xmp wrote=true rating=4 flag=pick preserved=true" \
+  "PHOTOTEST pdf-item found=true" \
+  "PHOTOTEST pdf-open err=PLUGIN_PDF_MISSING" \
+  "PHOTOTEST plugin-hash state=hash_mismatch" \
+  "PHOTOTEST plugin-local-zip installed=true state=installed before-use=false" \
+  "PHOTOTEST xmp-label kept=true neg-rating=0 neg-flag=reject" \
+  "PHOTOTEST convert-refuse chapter=convert_unsupported_kind dup=convert_duplicate_entries nonimage=1" \
+  "PHOTOTEST convert-replace ok=true files=1" \
+  "PHOTOTEST DONE"; do
+  if echo "$photo_out" | grep -qF "$expect"; then
+    echo "PASS | PHOTO $expect"; pass=$((pass+1))
+  else
+    echo "FAIL | PHOTO $expect"; echo "$photo_out" | head -20; fail=$((fail+1))
+  fi
+done
+rm -rf cache-phototest
 
 # ---- security regression (hostile archives) ----
 sec_out=$(timeout 300 ./target/debug/qa sec-test "$PWD/cache-sectest" "$PWD/fixtures" 2>&1)

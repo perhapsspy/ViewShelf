@@ -2,14 +2,14 @@
 // <imports>
 import { effectiveValue } from './book-settings.js';
 import { t } from './i18n.js';
-import { els, hooks, normalizeSettings, setSettings, settings } from './state.js';
+import { els, hooks, normalizeSettings, reader, setSettings, settings } from './state.js';
 // </imports>
 
 let toastTimer = null;
 /* ---------- small helpers (mirrors src/lib/core.js) ---------- */
 export function visiblePages(page, count) {
   return ComicCore.visiblePages(page, count, {
-    spread: settings.spread,
+    spread: settings.spread && !(reader && (reader.photoBook || reader.pdfBook)),
     coverAlone: effectiveValue('coverAlone'),
     spreadOffset: effectiveValue('spreadOffset'),
   });
@@ -23,13 +23,61 @@ export function detectMode(ratios) {
      exactly 1:2 still qualifies. Manual per-book memory wins. */
   return valid.filter((r) => r >= 1.9).length / valid.length >= 0.5 ? 'webtoon' : 'book';
 }
+/* Bottom overlay stack (v2.8.6): notice bar, rating bar, EXIF
+   line and toast all used to sit at fixed bottom-center offsets
+   and overlapped each other (RAW notice + next-volume toast).
+   One stack, bottom-up in priority order; each visible element
+   pushes the next one up. A MutationObserver relayouts on any
+   show/hide, so callers never coordinate positions. */
+const STACK_IDS = ['pluginNotice', 'readerCullBar', 'exifOverlay', 'toast'];
+let stackRaf = 0;
+export function layoutOverlayStack() {
+  let bottom = 22;
+  for (const id of STACK_IDS) {
+    const el = document.getElementById(id);
+    if (!el || el.classList.contains('hidden')) continue;
+    el.style.bottom = `${bottom}px`;
+    bottom += (el.offsetHeight || 0) + 10;
+  }
+  const mark = document.getElementById('readerMark');
+  if (mark && !mark.classList.contains('hidden')) {
+    mark.style.bottom = `${bottom}px`;
+  }
+  const drawer = document.getElementById('thumbDrawer');
+  if (drawer && !drawer.classList.contains('hidden')) {
+    drawer.style.bottom = `${bottom}px`;
+  }
+}
+function scheduleStackLayout() {
+  if (stackRaf) return;
+  stackRaf = requestAnimationFrame(() => {
+    stackRaf = 0;
+    layoutOverlayStack();
+  });
+}
+if (typeof MutationObserver !== 'undefined' && typeof document !== 'undefined') {
+  const stackObserver = new MutationObserver(scheduleStackLayout);
+  for (const id of [...STACK_IDS, 'readerMark', 'thumbDrawer']) {
+    const el = document.getElementById(id);
+    if (el) {
+      stackObserver.observe(el, {
+        attributes: true, attributeFilter: ['class'], childList: true,
+      });
+    }
+  }
+  window.addEventListener('resize', scheduleStackLayout);
+}
 export function toast(msg) {
   els.toast.textContent = msg;
   els.toast.classList.remove('hidden');
+  layoutOverlayStack();
   clearTimeout(toastTimer);
   // Longer messages stay longer so they can actually be read.
   const ms = Math.min(7000, 2400 + String(msg).length * 45);
-  toastTimer = setTimeout(() => els.toast.classList.add('hidden'), ms);
+  toastTimer = setTimeout(() => {
+    els.toast.classList.add('hidden');
+    layoutOverlayStack();
+  }, ms);
 }
 /* Map any backend/OS error to a kind phrase in the app's tone.
    The Korean keyword matching below classifies backend error strings

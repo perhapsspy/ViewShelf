@@ -312,7 +312,7 @@ function buildSheet() {
 }
 
 export function openRename(items) {
-  const targets = (items || []).filter((i) => ComicCore.isDeletableKind(i.kind));
+  const targets = (items || []).filter((i) => ComicCore.isRenamableKind(i.kind));
   if (!targets.length) {
     toast(t('rename.unrenamable'));
     return;
@@ -634,7 +634,7 @@ export async function applyInlineRenames() {
 export function fillInlineFromText(text, targets) {
   const lines = ComicCore.pasteNames(text);
   const items = (targets || []).filter(
-    (i) => ComicCore.isDeletableKind(i.kind));
+    (i) => ComicCore.isRenamableKind(i.kind));
   let filled = 0;
   for (let i = 0; i < Math.min(lines.length, items.length); i += 1) {
     const item = items[i];
@@ -658,7 +658,7 @@ export function fillInlineFromText(text, targets) {
 
 export function startInlineRename(item, cellEl) {
   if (!item || view !== 'library') return false;
-  if (!ComicCore.isDeletableKind(item.kind)) {
+  if (!ComicCore.isRenamableKind(item.kind)) {
     toast(t('rename.unrenamable'));
     return false;
   }

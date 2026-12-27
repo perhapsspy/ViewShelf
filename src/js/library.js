@@ -1,26 +1,20 @@
 /* Library view: navigation state, virtualized grid/list, scan. */
 // <imports>
 import { cancelAllCovers, coverObserver, coverQueue, observeCover, pumpCoverQueue, unobserveCover } from './covers.js';
-import { currentLocale, formatNumber, t } from './i18n.js';
-import { cancelPageWork } from './pages.js';
-import { isRootPath, kindLabel, parentOf, renderBreadcrumb } from './breadcrumb.js';
+import { currentLocale, formatNumber, t } from './i18n.js'; import { cancelPageWork } from './pages.js'; import { isRootPath, kindLabel, parentOf, renderBreadcrumb } from './breadcrumb.js';
 export { kindLabel, parentOf, renderBreadcrumb } from './breadcrumb.js';
-import { renderResumeBar, resumeSlotForItem } from './resume.js';
-import { recordRecentFolder, renderRecentFolders } from './recent.js';
+import { renderResumeBar, resumeSlotForItem } from './resume.js'; import { recordRecentFolder, renderRecentFolders } from './recent.js';
 export { clearResumeSlot, loadResumeSlot, renderResumeBar, saveResumeNow, scheduleResumeSave } from './resume.js';
 import { $, bumpOpenGen, bumpScanGen, els, hooks, library, libraryNavStates, librarySelectedId, multiSelectedIds, pendingLibraryRestore, scanGen, selectionAnchorId, selectionMode, setLibrary, setLibrarySelectedId, setPendingLibraryRestore, setSelectionAnchorId, setView, settings, view } from './state.js';
-import { friendlyError, parseTagsEnabled, saveSettings, toast } from './util.js';
-import { LIB_MAIN_PADDING, itemRowTop, libraryMetrics, virtualWindow } from './virtual.js';
-import { createLibItemEl } from './library-cell.js';
-import { applyLibraryThumbSize, registerThumbSizeContext, setLibraryThumbSize } from './library-thumb-size.js';
+import { friendlyError, parseTagsEnabled, saveSettings, toast } from './util.js'; import { LIB_MAIN_PADDING, itemRowTop, libraryMetrics, virtualWindow } from './virtual.js';
+import { createLibItemEl } from './library-cell.js'; import { applyLibraryThumbSize, registerThumbSizeContext, setLibraryThumbSize } from './library-thumb-size.js';
 import { jumpToIndexGroup, registerIndexRailContext, updateIndexRail, updateRailActive } from './index-rail.js';
 import { duplicateMap, setDuplicatesOnly, libraryBasis, libraryOrder, searchMatcher, sortedItems } from './library-sort.js';
 import { cancelPendingLibrarySearch, registerSearchContext, setLibrarySearch } from './library-search.js';
-export { cancelPendingLibrarySearch, flushPendingLibrarySearch, setLibrarySearch, SEARCH_DEBOUNCE_MS, SEARCH_MAX_LENGTH } from './library-search.js';
-export { libraryBasis, libraryOrder, matchesSearch, sortedItems } from './library-sort.js';
-export { jumpToIndexGroup, updateIndexRail } from './index-rail.js';
-export { applyLibraryThumbSize, setLibraryThumbSize } from './library-thumb-size.js';
-// </imports>
+import { ensureLibraryCursor, registerCursorContext } from './library-cursor.js'; import { resetCullFilter } from './culling.js'; import { folderOpenMode, syncFolderModeBtns } from './folder-mode.js'; export { toggleFolderMode } from './folder-mode.js';
+export { ensureLibraryCursor } from './library-cursor.js'; export { cancelPendingLibrarySearch, flushPendingLibrarySearch, setLibrarySearch, SEARCH_DEBOUNCE_MS, SEARCH_MAX_LENGTH } from './library-search.js';
+export { libraryBasis, libraryOrder, matchesSearch, sortedItems } from './library-sort.js'; export { jumpToIndexGroup, updateIndexRail } from './index-rail.js';
+export { applyLibraryThumbSize, setLibraryThumbSize } from './library-thumb-size.js'; // </imports>
 export function libraryStateKey(lib = library) {
   if (lib.virtualArchive) {
     return `archive:${lib.virtualArchive.path}\0${lib.virtualArchive.nestedEntry || ''}`;
@@ -66,7 +60,8 @@ export function libraryDisplayedCount() { return libView.items.length; }
    height + 26px; virtualization offsets use the same value, and
    the measured bar height (it can wrap) drives --library-bar-h. */
 let libBarHeight = 56;
-function libTopOffset() { return libBarHeight + 26; }
+function libTopOffset() { const c = document.getElementById('cullBar');
+  return libBarHeight + 26 + (c && !c.classList.contains('hidden') ? c.offsetHeight + 8 : 0); }
 export { libTopOffset as libraryTopOffset };
 function syncLibraryBarHeight() {
   const h = els.libraryBar ? els.libraryBar.offsetHeight : 0;
@@ -126,15 +121,34 @@ export function clearMultiSelection() {
   if (hooks.selectionChanged) hooks.selectionChanged();
 }
 registerSearchContext({ clearMultiSelection, renderLibrary: (o) => renderLibrary(o) });
+registerCursorContext({ libView, indexOfItemId, firstVisibleIndex, markLibrarySelected, ensureLibraryItemVisible });
 /* Drop deleted items, re-render in place (scroll/rail preserved). */
 export function removeLibraryItems(ids, opts = {}) {
   const gone = new Set(ids);
+  // Cursor lands on the neighbour that slides into the deleted
+  // item's place (or the previous one at the end), never vanishes.
+  let neighborId = null;
+  if (librarySelectedId && gone.has(librarySelectedId)) {
+    const at = libView.items.findIndex((i) => i.id === librarySelectedId);
+    const rest = libView.items.filter((i) => !gone.has(i.id));
+    neighborId = (rest[Math.min(Math.max(at, 0), rest.length - 1)] || {}).id || null;
+  }
   library.items = library.items.filter((item) => !gone.has(item.id));
   for (const id of gone) knownPageCounts.delete(id);
-  if (librarySelectedId && gone.has(librarySelectedId)) setLibrarySelectedId(null);
+  if (librarySelectedId && gone.has(librarySelectedId)) {
+    setLibrarySelectedId(neighborId);
+    if (opts.restoreState && !opts.restoreState.selectedId) {
+      opts.restoreState.selectedId = neighborId;
+      opts.restoreState.focusId = neighborId;
+    }
+  }
   invalidateBackendIndex();
   if (opts.restoreState) renderLibrary({ restoreState: opts.restoreState, finalRestore: true });
   else renderLibrary({ preserveScroll: true });
+  // Deleted cursor item: the neighbour takes scroll+focus.
+  if (neighborId && view === 'library') {
+    ensureLibraryCursor({ focus: true });
+  }
 }
 /* Rename linkage: section map stales; page counts keyed by id. */
 export function invalidateBackendIndex() { backendIndex = null; pendingIndexJump = null; }
@@ -331,6 +345,11 @@ export function applyLibraryRestore(final = false) {
   const focusEl = findLibraryItemEl(state.focusId || state.selectedId);
   if (focusEl && (final || !library.scanning)) {
     focusEl.focus({ preventScroll: true });
+  } else if (final || !library.scanning) {
+    // Mark only: scrolling to the selected item here would
+    // defeat the anchor scroll restore above. Focus lands via
+    // focusEl when the restored window already contains it.
+    ensureLibraryCursor();
   }
   if (final || !library.scanning) setPendingLibraryRestore(null);
 }
@@ -399,48 +418,6 @@ export function updateLibraryEmpty() {
   }
   updateLibraryLoading(); renderRecentFolders();
 }
-/* Arrow-key navigation over the virtualized grid/list: move the
-   selection by one cell (left/right) or one row (up/down), scrolling
-   the window so the target cell exists, then focus it. */
-els.grid.addEventListener('keydown', (e) => {
-  if (!['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End'].includes(e.key)) return;
-  const el = e.target.closest ? e.target.closest('.lib-item') : null;
-  if (!el || e.target !== el) return;
-  e.preventDefault();
-  const cols = (libView.metrics && libView.metrics.cols) || 1;
-  const count = libView.items.length;
-  if (!count) return;
-  let next = el._index;
-  if (e.key === 'ArrowLeft') next -= 1;
-  else if (e.key === 'ArrowRight') next += 1;
-  else if (e.key === 'ArrowUp') next -= cols;
-  else if (e.key === 'ArrowDown') next += cols;
-  else if (e.key === 'Home') next = 0;
-  else if (e.key === 'End') next = count - 1;
-  next = Math.min(Math.max(next, 0), count - 1);
-  const item = libView.items[next];
-  if (e.shiftKey && e.key.startsWith('Arrow')) {
-    const anchorId = selectionAnchorId || el._item.id;
-    if (!selectionAnchorId) setSelectionAnchorId(anchorId);
-    multiSelectedIds.clear();
-    for (const id of ComicCore.selectionRangeIds(
-      libView.items, anchorId, item.id)) {
-      multiSelectedIds.add(id);
-    }
-    if (hooks.selectionChanged) hooks.selectionChanged();
-  }
-  markLibrarySelected(item.id);
-  const m = libView.metrics;
-  const top = itemRowTop(next, m.cols, m.rowPitch, libTopOffset());
-  const main = els.libraryMain;
-  if (top < main.scrollTop + libTopOffset()) main.scrollTop = Math.max(0, top - libTopOffset());
-  else if (top + m.cellH > main.scrollTop + main.clientHeight) {
-    main.scrollTop = top + m.cellH - main.clientHeight;
-  }
-  renderLibraryWindow();
-  const target = libView.nodes.get(next);
-  if (target) target.focus({ preventScroll: true });
-});
 export function updateScanStatus() {
   els.scanStatus.classList.toggle('hidden', !library.scanning);
   if (library.scanning) {
@@ -481,6 +458,7 @@ export function renderLibrary(opts = {}) {
   document.body.classList.remove('ui-hidden');
   renderBreadcrumb();
   syncLibraryViewControls();
+  syncFolderModeBtns();
   els.grid.className = settings.libraryView === 'list' ? 'list' : '';
   els.grid.id = 'libraryGrid';
   coverObserver.disconnect();
@@ -488,6 +466,10 @@ export function renderLibrary(opts = {}) {
   for (const el of libView.nodes.values()) unobserveCover(el);
   libView.nodes.clear();
   els.grid.replaceChildren();
+  if (library.items.length
+      && !library.items.some((i) => i.kind === 'photo')) {
+    resetCullFilter();
+  }
   libView.items = sortedItems();
   libView.metrics = currentMetrics();
   libView.start = 0;
@@ -503,6 +485,7 @@ export function renderLibrary(opts = {}) {
     scheduleLibraryRestore(restoreState, !!opts.finalRestore);
     applyLibraryRestore(!!opts.finalRestore);
   }
+  ensureLibraryCursor();
 }
 /* Streamed chunks merge in displayed order; coalesced 80ms/1000 items, first flush immediate. */
 let pendingChunkItems = [];
@@ -584,6 +567,8 @@ function flushPendingChunks() {
   }
   if (pendingLibraryRestore) {
     requestAnimationFrame(() => applyLibraryRestore(false));
+  } else {
+    ensureLibraryCursor();
   }
 }
 /* Re-entrant open guard (v2.5.0): same-target opens join the first. */
@@ -592,6 +577,8 @@ let lastLibraryOpenAt = 0;
 let scanRenderKey = '';
 /* Start screen (no folder); Esc at a drive/UNC root lands here. */
 export function goStartScreen() {
+  if (hooks.clearPendingPdf) hooks.clearPendingPdf();
+  resetCullFilter();
   bumpScanGen();
   backendIndex = null; pendingIndexJump = null;
   window.viewer.cancelScan().catch(() => {});
@@ -624,6 +611,8 @@ export function openLibrary(dir, opts = {}) {
   return promise;
 }
 async function openLibraryNow(dir, opts = {}) {
+  if (hooks.clearPendingPdf) hooks.clearPendingPdf();
+  resetCullFilter();
   pendingChunkItems = [];
   clearTimeout(pendingChunkTimer);
   pendingChunkTimer = null;
@@ -704,6 +693,7 @@ window.viewer.onScanIndex(applyBackendIndex);
 window.viewer.onScanDone(({ generation }) => {
   if (generation !== scanGen) return;
   flushPendingChunks();
+  syncFolderModeBtns();
   library.scanning = false;
   if (view === 'library') {
     /* Lightweight finish (v2.5.0): items merged in display order
@@ -722,6 +712,7 @@ window.viewer.onScanDone(({ generation }) => {
       renderResumeBar();
       if (hooks.onLibraryRendered) hooks.onLibraryRendered();
       if (pendingLibraryRestore) applyLibraryRestore(true);
+      else ensureLibraryCursor();
     }
   }
   pumpCoverQueue(); // release full upgrades held during the scan
@@ -747,11 +738,18 @@ $('scanCancelBtn').addEventListener('click', () => {
    first open is still extracting used to cancel + restart it. */
 let openingItem = null; // {id, promise}
 export function openLibraryItem(item, opts = {}) {
+  if (item.kind === 'video') { // OS default player
+    window.viewer.openVideo(item.path).catch(() => toast(t('video.playFailed')));
+    return Promise.resolve();
+  }
   if (item.kind === 'unsupported') { // listed with reason, not a gate
     toast(t('unsupported.format', { ext: (item.ext || '').replace('.', '').toUpperCase() }));
     return Promise.resolve(); }
-  if (item.kind === 'container') {
-    return openLibrary(item.path, { restore: true });
+  if (item.kind === 'container' || item.kind === 'folder') {
+    const mode = folderOpenMode(item.path);
+    if (mode === 'list' || (mode !== 'collection' && item.kind === 'container')) {
+      return openLibrary(item.path, { restore: true });
+    }
   }
   if (openingItem && openingItem.id === item.id && !opts.fromStart) {
     return openingItem.promise;
@@ -761,11 +759,11 @@ export function openLibraryItem(item, opts = {}) {
      full sortedItems only under an active search filter, where
      volume navigation stays inside the results. */
   let siblings = els.search.value.trim()
-    ? sortedItems().filter((i) => i.kind !== 'container' && i.kind !== 'unsupported')
-    : libView.items.filter((i) => i.kind !== 'container' && i.kind !== 'unsupported');
+    ? sortedItems().filter((i) => i.kind !== 'container' && i.kind !== 'unsupported' && i.kind !== 'video')
+    : libView.items.filter((i) => i.kind !== 'container' && i.kind !== 'unsupported' && i.kind !== 'video');
   let index = siblings.findIndex((i) => i.id === item.id);
   if (index < 0) {
-    siblings = sortedItems().filter((i) => i.kind !== 'container' && i.kind !== 'unsupported');
+    siblings = sortedItems().filter((i) => i.kind !== 'container' && i.kind !== 'unsupported' && i.kind !== 'video');
     index = siblings.findIndex((i) => i.id === item.id);
   }
   /* Resume (v2.5.0): opening the saved book continues at the
@@ -774,7 +772,8 @@ export function openLibraryItem(item, opts = {}) {
   const slot = opts.fromStart ? null : resumeSlotForItem(item);
   const startPage = slot ? (slot.page || 0) : 0;
   const promise = Promise.resolve(hooks.openReaderBook(
-    item, siblings, Math.max(index, 0), library.path, startPage));
+    item, siblings, Math.max(index, 0), library.path, startPage,
+    library.virtualOuter || null));
   openingItem = { id: item.id, promise };
   const clear = () => {
     if (openingItem && openingItem.promise === promise) openingItem = null;
@@ -785,6 +784,8 @@ export function openLibraryItem(item, opts = {}) {
 
 /* Chapter-subfolder archive: virtual chapter list. */
 export async function openArchiveLibrary(archiveItem, chapters, parentPath, opts = {}) {
+  if (hooks.clearPendingPdf) hooks.clearPendingPdf();
+  resetCullFilter();
   if (opts.unsupportedReason) toast(t(opts.unsupportedReason === 'nested_too_deep' ? 'unsupported.tooDeep' : 'unsupported.noReadable'));
   clearMultiSelection();
   setDuplicatesOnly(false);
@@ -800,6 +801,7 @@ export async function openArchiveLibrary(archiveItem, chapters, parentPath, opts
     scanning: false,
     virtualArchive: archiveItem,
     virtualParentPath: parentPath,
+    virtualOuter: opts.outerCtx || null,
   });
   const state = opts.restore === false
     ? null : libraryNavStates.get(libraryStateKey());

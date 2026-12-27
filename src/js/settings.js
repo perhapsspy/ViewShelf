@@ -11,6 +11,7 @@ import { clearRecentFolders, renderRecentFolders } from './recent.js';
 import { $, els, hooks, library, progressSlots, reader, settings, SETTING_DEFAULTS, view } from './state.js';
 import { applyImageAdjust, reapplyTrim } from './trim.js';
 import { friendlyError, saveSettings, toast } from './util.js';
+import { downloadPlugin, refreshPluginStatus, syncReaderPhotoUi } from './culling.js';
 // </imports>
 
 /* ---------- settings categories (tabs + search) ---------- */
@@ -232,6 +233,13 @@ export function applySettingsToUi(opts = {}) {
   $('setThumbCapCount').value = settings.thumbCapCount;
   $('setThumbExpireDays').value = settings.thumbExpireDays;
   $('setThumbClearOnExit').checked = !!settings.thumbClearOnExit;
+  const setCheck = (id, value) => { const el = $(id); if (el) el.checked = !!value; };
+  setCheck('setCullAutoAdvance', settings.cullAutoAdvance !== false);
+  setCheck('setCullWriteXmp', settings.cullWriteXmp !== false);
+  setCheck('setCullPairDelete', settings.cullPairDelete !== false);
+  setCheck('setAutoUpdateCheck', settings.autoUpdateCheck !== false);
+  setCheck('setExifOverlay', settings.exifOverlay);
+  setCheck('setHistogram', settings.histogram);
   $('setScrollPreset').value = settings.scrollPreset;
   $('setWheelScale').value = settings.wheelScale;
   $('wheelScaleVal').textContent = Number(settings.wheelScale).toFixed(1);
@@ -286,6 +294,7 @@ export function openSettings() {
   $('settingsSearch').focus();
   refreshContextMenuState();
   refreshThumbStats();
+  syncPluginSettings();
   showUi();
 }
 export function closeSettings() {
@@ -331,6 +340,12 @@ export const settingBindings = [
   ['setThumbExpireDays', 'thumbExpireDays',
     (v) => Math.min(365, Math.max(1, Number(v) || 30)), () => {}],
   ['setThumbClearOnExit', 'thumbClearOnExit', (_v, el) => el.checked, () => {}],
+  ['setCullAutoAdvance', 'cullAutoAdvance', (_v, el) => el.checked, () => {}],
+  ['setCullWriteXmp', 'cullWriteXmp', (_v, el) => el.checked, () => {}],
+  ['setCullPairDelete', 'cullPairDelete', (_v, el) => el.checked, () => {}],
+  ['setAutoUpdateCheck', 'autoUpdateCheck', (_v, el) => el.checked, () => {}],
+  ['setExifOverlay', 'exifOverlay', (_v, el) => el.checked, () => syncReaderPhotoUi()],
+  ['setHistogram', 'histogram', (_v, el) => el.checked, () => syncReaderPhotoUi()],
 ];
 for (const [id, key, parse, after] of settingBindings) {
   $(id).addEventListener('change', (e) => {
@@ -539,4 +554,39 @@ $('setLanguage').addEventListener('change', (e) => {
   settings.language = e.target.value;
   applyLanguage();
   saveSettings({ language: e.target.value });
+});
+
+
+/* Plugin rows (v2.8.0): state + download/retry per kind. */
+export async function syncPluginSettings() {
+  const statuses = await refreshPluginStatus();
+  for (const kind of ['raw', 'pdf']) {
+    const stateEl = $(kind === 'raw' ? 'pluginRawState' : 'pluginPdfState');
+    const btn = $(kind === 'raw' ? 'pluginRawBtn' : 'pluginPdfBtn');
+    if (!stateEl || !btn) continue;
+    const status = (statuses || []).find((s) => s.kind === kind);
+    const state = status ? status.state : 'missing';
+    stateEl.textContent = t(`plugin.state.${state}`)
+      + (status && status.detail
+        ? ` (${t(`plugin.detail.${status.detail}`)})` : '')
+      + (status && status.sha256 ? ` · ${status.sha256.slice(0, 12)}…` : '');
+    btn.textContent = t(state === 'installed' ? 'plugin.reinstall' : 'plugin.download');
+  }
+}
+hooks.syncPluginSettings = syncPluginSettings;
+for (const [id, kind] of [['pluginRawBtn', 'raw'], ['pluginPdfBtn', 'pdf']]) {
+  const btn = $(id);
+  if (btn) btn.addEventListener('click', async () => {
+    btn.disabled = true;
+    await downloadPlugin(kind);
+    btn.disabled = false;
+    syncPluginSettings();
+  });
+}
+const noticeResetBtn = $('pluginNoticeResetBtn');
+if (noticeResetBtn) noticeResetBtn.addEventListener('click', () => {
+  saveSettings({
+    pluginNoticeRawDismissed: false,
+    pluginNoticePdfDismissed: false,
+  });
 });

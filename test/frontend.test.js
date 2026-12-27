@@ -92,7 +92,7 @@ assert.ok(!html.includes('id="setFit"'), 'no fit control in settings');
 assert.ok(html.includes('data-context="page"') && html.includes('data-context="scroll"'),
   'context rows tagged');
 assert.ok(app.includes('applyModeContext'), 'settings context applied');
-assert.ok(app.includes("btn.classList.toggle('hidden', isWebtoon || isText)"),
+assert.ok(app.includes("els.fitBtn.classList.toggle('hidden', isWebtoon || isText)"),
   'page-only toolbar buttons hidden in scroll mode');
 
 
@@ -238,7 +238,7 @@ for (const file of moduleFiles) {
   const lines = readText(path.join(root, 'src/js', file), 'utf8')
     .split('\n').length;
   // i18n.js is string tables; it grows with every UI string.
-  const cap = file === 'i18n.js' ? 1100 : 900;
+  const cap = file === 'i18n.js' ? 1300 : 900; // v2.8.0 culling/plugin strings
   assert.ok(lines <= cap, `${file} under ${cap} lines (${lines})`);
 }
 assert.ok(app.includes('virtualWindow('), 'library window math used');
@@ -1088,15 +1088,12 @@ console.log('frontend.test.js: v1.6.0 static checks passed');
   const read = (f) => readText(path.join(__dirname, '..', f), 'utf8');
   assert.ok(!fs.existsSync(path.join(__dirname, '..', 'src/js/update.js')),
     'update module deleted');
-  for (const f of ['src/js/main.js', 'src/js/state.js', 'src/js/settings.js',
-                   'src/index.html', 'src/bridge.js', 'src/styles.css']) {
-    const text = read(f);
-    assert.ok(!text.includes('autoUpdateCheck'), `${f}: no update setting`);
-    assert.ok(!text.includes('updateBar'), `${f}: no update banner`);
-    assert.ok(!text.includes('checkForUpdate'), `${f}: no update check`);
-    assert.ok(!text.includes('check_update') && !text.includes('apply_update'),
-      `${f}: no update bridge commands`);
-  }
+  // v2.8.3: GitHub-release auto-update returned (quiet check,
+  // setting-gated, click-to-install). The old R2 channel stays gone.
+  assert.ok(read('src/js/state.js').includes('autoUpdateCheck'),
+    'update setting present');
+  assert.ok(read('src/bridge.js').includes('check_update'),
+    'update bridge present');
   const util = read('src/js/util.js');
   assert.ok(!util.includes('normalizeSort'), 'dead normalizeSort removed');
   console.log('frontend.test.js: v1.6.1 update-removal tests passed');
@@ -1885,7 +1882,7 @@ console.log('frontend.test.js: v1.6.0 backend index tests passed');
 {
   assert.ok(app.includes('kind-badge'), 'folder badge wired');
   assert.ok(css.includes('.kind-badge'), 'folder badge style');
-  assert.ok(app.includes("querySelectorAll('.resume-progress, .kind-badge, .dup-badge')"),
+  assert.ok(app.includes("querySelectorAll('.resume-progress, .kind-badge, .dup-badge, .mark-badge, .pair-badge, .raw-badge, .video-badge')"),
     'badge survives cover image');
   assert.ok(app.includes('scan.readingStart'), 'no 0-count scan text');
   assert.ok(!html.includes('태그') && !html.includes('작가 기준'),
@@ -1982,8 +1979,8 @@ console.log('frontend.test.js: v1.6.0 backend index tests passed');
   assert.ok(settings.includes('disableResumeBody')
     && settings.includes('disableRecentBody'),
     'disabling saving confirms record deletion');
-  assert.ok(/--glass: rgba\(\d+, \d+, \d+, 0\.5\d\)/.test(css),
-    'nav bars clearly translucent');
+  assert.ok(/--glass: rgba\(\d+, \d+, \d+, 0\.7\d\)/.test(css),
+    'nav bars translucent with contrast floor (v2.8.5)');
   assert.ok(/#indexRail \{\n  position: absolute; right: 26px;/.test(css),
     'index rail left of scrollbar');
   assert.ok(css.includes('padding-right: 62px'),
@@ -2141,4 +2138,243 @@ console.log('frontend.test.js: v1.6.0 backend index tests passed');
     && settingsSrc.includes('openSupportLink'),
     'support link opens via backend command');
   console.log('frontend.test.js: v2.7.7 support link checks passed');
+}
+
+// v2.8.0: RAW preview + culling + plugins.
+{
+  const bridgeSrc = readText(path.join(root, 'src/bridge.js'), 'utf8');
+  for (const cmd of ['get_photo_marks', 'set_photo_mark', 'get_exif',
+    'get_photo_image', 'plugin_status', 'download_plugin']) {
+    assert.ok(bridgeSrc.includes(`invoke('${cmd}'`), `bridge ${cmd}`);
+  }
+  assert.ok(html.includes('id="filterChips"'), 'filter chips row');
+  assert.ok(html.includes('id="pluginNotice"'), 'plugin notice bar');
+  assert.ok(html.includes('id="compareOverlay"'), 'compare overlay');
+  assert.ok(html.includes('id="exifOverlay"')
+    && html.includes('id="histogramCanvas"'), 'exif + histogram');
+  assert.ok(css.includes('.mark-badge') && css.includes('#pluginNotice')
+    && css.includes('.compare-grid'), 'culling styles');
+  assert.ok(app.includes('rateCurrentPhoto')
+    && app.includes('reader.photoBook'),
+    'photo rating keys wired');
+  assert.ok(app.includes("showPluginNotice('pdf'"),
+    'pdf missing shows notice');
+  assert.ok(app.includes('cullMatches'), 'culling filter in matcher');
+  const workflow = readText(
+    path.join(root, '.github/workflows/build.yml'), 'utf8');
+  assert.ok(workflow.includes('viewshelf-plugin-*.zip')
+    && workflow.includes('viewshelf-plugins.json'),
+    'CI attaches plugin assets');
+  console.log('frontend.test.js: v2.8.0 culling/plugin checks passed');
+}
+
+// v2.8.1: culling exposure + native download (no curl/console).
+{
+  assert.ok(html.includes('id="cullBar"') && html.includes('id="cullCompareBtn"'),
+    'library culling bar with compare entry');
+  assert.ok(html.includes('id="readerCullBar"') && html.includes('data-rate="5"')
+    && html.includes('id="readerPickBtn"') && html.includes('id="readerRejectBtn"')
+    && html.includes('id="rawStateBadge"') && html.includes('id="rawDevelopBtn"'),
+    'reader rating bar + RAW state + develop entry');
+  assert.ok(html.includes('data-cull-menu'), 'reader more-menu culling entries');
+  assert.ok(css.includes('#readerCullBar') && css.includes('.cull-star')
+    && css.includes('#cullBar'), 'culling exposure styles');
+  const pluginRs = readText(
+    path.join(root, 'src-tauri/src/library/plugin.rs'), 'utf8');
+  assert.ok(!pluginRs.includes('curl'), 'no curl subprocess download');
+  assert.ok(pluginRs.includes('ureq::Agent') && pluginRs.includes('https_only(true)'),
+    'native https download');
+  assert.ok(pluginRs.includes('plugin_release_missing'),
+    'missing release asset reported distinctly');
+  console.log('frontend.test.js: v2.8.1 exposure/download checks passed');
+}
+// v2.8.2: nested delete + library cursor coherence.
+{
+  const cursorJs = readText(path.join(root, 'src/js/library-cursor.js'), 'utf8');
+  assert.ok(cursorJs.includes('ensureLibraryCursor')
+    && cursorJs.includes('moveLibraryCursor')
+    && cursorJs.includes('cursorFocusBlocked'), 'cursor module');
+  const libraryJs = readText(path.join(root, 'src/js/library.js'), 'utf8');
+  assert.ok((libraryJs.match(/ensureLibraryCursor\(/g) || []).length >= 4,
+    'cursor ensured on render/scan/restore paths');
+  assert.ok(libraryJs.includes('neighborId'), 'delete lands cursor on neighbour');
+  const deleteRs = readText(path.join(root, 'src-tauri/src/delete.rs'), 'utf8');
+  assert.ok(deleteRs.includes('"nested-archive"'), 'backend nested delete');
+  console.log('frontend.test.js: v2.8.2 nested/cursor checks passed');
+}
+
+// v2.8.4: convert-replace, manual plugin placement, contrast,
+// icon cull buttons, misclick-safe bars, notice lifetime, home.
+{
+  assert.ok(html.includes('id="libHomeBtn"'), 'home button next to open');
+  assert.ok(app.includes('goStartScreen()'), 'home goes to start screen');
+  assert.ok(html.includes('id="menuConvertBtn"'), 'convert in more menu');
+  assert.ok(app.includes('runConvert') && app.includes('syncNoticeLifecycle'),
+    'convert runner + notice lifecycle');
+  assert.ok(!app.includes('showTrashOriginalNotice'),
+    'no keep-original convert flow');
+  assert.ok(css.includes('.cull-icon-btn')
+    && css.includes('#readerCullBar::after'),
+    'icon buttons + misclick halo');
+  assert.ok(css.includes('var(--star-off)')
+    && css.includes('var(--accent-strong)'),
+    'theme-driven star/primary colors');
+  const controlsJs = readText(path.join(root, 'src/js/controls.js'), 'utf8');
+  assert.ok(controlsJs.includes('#readerCullBar, #pluginNotice'),
+    'cull/notice bars blocked from page turn');
+  const pluginRs = readText(
+    path.join(root, 'src-tauri/src/library/plugin.rs'), 'utf8');
+  assert.ok(pluginRs.includes('install_plugin_from_local_zip')
+    && pluginRs.includes('find_plugin_dll'),
+    'manual plugin placement discovery');
+  assert.ok(pluginRs.includes('"replaced": true'),
+    'convert replaces original');
+  const resumeJs = readText(path.join(root, 'src/js/resume.js'), 'utf8');
+  assert.ok(!resumeJs.includes('resume.status'),
+    'settings shows resume count only, not the list');
+  console.log('frontend.test.js: v2.8.4 checks passed');
+}
+
+// v2.8.5 self-review fixes.
+{
+  const read = (f) => readText(path.join(root, f), 'utf8');
+  const cullingJs = read('src/js/culling.js');
+  const noticeJs = read('src/js/plugin-notice.js');
+  const readerJs = read('src/js/reader.js');
+  const webtoonJs = read('src/js/webtoon.js');
+  const deleteJs = read('src/js/delete.js');
+  const controlsJs = read('src/js/controls.js');
+  const libraryJs = read('src/js/library.js');
+  const cursorJs = read('src/js/library-cursor.js');
+  const menuJs = read('src/js/menu.js');
+  const pluginRs = read('src-tauri/src/library/plugin.rs');
+  const photoRs = read('src-tauri/src/library/photo.rs');
+  // Convert: archive-only menu, confirm with non-image count,
+  // backend refusal + ZIP64/duplicate guards, safe_join, fsync.
+  assert.ok(noticeJs.includes("kind === 'archive'"), 'convert menu archive only');
+  assert.ok(!noticeJs.includes("'nested-archive', 'archive-chapter', 'container'"),
+    'convert menu hides virtual kinds');
+  assert.ok(noticeJs.includes('convertPreview')
+    && noticeJs.includes('confirmNonImage')
+    && noticeJs.includes('confirmPassword'), 'convert confirmation');
+  assert.ok(pluginRs.includes('convert_unsupported_kind')
+    && pluginRs.includes('convert_duplicate_entries')
+    && pluginRs.includes('CONVERT_MAX_ENTRIES')
+    && pluginRs.includes('safe_join(&staging')
+    && pluginRs.includes('create_new(true)')
+    && pluginRs.includes('sync_all()'), 'convert backend guards');
+  assert.ok(noticeJs.includes('stillHere'), 'convert completion owner check');
+  assert.ok(noticeJs.includes('noticeBusy()'), 'notice priority');
+  // XMP: label only on explicit flag change, -1 normalized.
+  assert.ok(photoRs.includes('label_change')
+    && photoRs.includes('xmp_read_failed'), 'xmp label/read rules');
+  assert.ok(cullingJs.includes('normalizeMark')
+    && cullingJs.includes('flag !== null'), 'mark normalization + flagChanged');
+  // Page-change photo UI sync.
+  assert.ok(readerJs.includes('syncPageUi();\n  syncReaderPhotoUi();'),
+    'goToPage syncs photo UI');
+  assert.ok(webtoonJs.includes('syncReaderPhotoUi()'),
+    'webtoon scroll syncs photo UI');
+  // PDF pending from resolveAndShow + clear paths.
+  assert.ok(readerJs.includes('pendingPdfItem = { target }'),
+    'resolveAndShow sets pending PDF');
+  assert.ok(readerJs.includes('clearPendingPdf'), 'pending PDF clear');
+  // Cull filter reset on entry, measured bar height.
+  assert.ok(libraryJs.includes('resetCullFilter()'), 'filter reset on entry');
+  assert.ok(cullingJs.includes('--cull-bar-h'), 'cull bar measured');
+  assert.ok(css.includes('var(--cull-bar-h'), 'grid reserves cull bar');
+  // Cursor: passive ensure does not focus/scroll.
+  assert.ok(cursorJs.includes('if (!opts.focus'), 'cursor passive default');
+  assert.ok(libraryJs.includes('ensureLibraryCursor({ focus: true })'),
+    'explicit cursor focus paths');
+  // Shortcuts: settings/help gate + hidden mode keys.
+  assert.ok(controlsJs.includes('settingsOpen || helpOpen'),
+    'behind-panel shortcuts blocked');
+  assert.ok(controlsJs.includes('modeKeysHidden'), 'hidden mode keys blocked');
+  // Update: timer recheck, guards, marker rollback.
+  assert.ok(noticeJs.includes('settings.autoUpdateCheck !== false')
+    && noticeJs.includes('if (updating'), 'update timer/guard');
+  assert.ok(pluginRs.includes('UPDATE_RUNNING')
+    && pluginRs.includes('update-pending')
+    && pluginRs.includes('confirm_update_start'), 'update backend guard/marker');
+  // Plugins: status without load, narrow search dirs.
+  assert.ok(pluginRs.includes('Status query WITHOUT loading'),
+    'plugin status no load');
+  assert.ok(!pluginRs.includes('dirs.push(exe);'),
+    'plugin search dirs narrowed');
+  assert.ok(pluginRs.includes('restart_required'), 'plugin restart detail');
+  // Delete: outer next, photo source target, danger focus.
+  assert.ok(deleteJs.includes('outerAfterDelete'), 'chapter delete outer next');
+  assert.ok(deleteJs.includes("kind: 'photo', path: page.source"),
+    'photo delete from source');
+  assert.ok(deleteJs.includes('danger && !result ? cancelBtn'),
+    'danger defaults to cancel');
+  // RAW badge extension-gated.
+  assert.ok(cullingJs.includes('isRawSource(page.source)')
+    || noticeJs.includes('isRawSource'), 'raw badge gated');
+  const cellJs = read('src/js/library-cell.js');
+  assert.ok(cellJs.includes('isRawSource(item.path)'), 'cell raw badge gated');
+  // Tab/inert/auto-hide exceptions.
+  assert.ok(controlsJs.includes("'#readerTopBar button:not([disabled])"),
+    'tab focuses first control');
+  assert.ok(menuJs.includes('syncBarInert')
+    && menuJs.includes('uiAutoHideBlocked'), 'inert + auto-hide exceptions');
+  assert.ok(css.includes('body.ui-visible .floating-bar')
+    && css.includes('visibility: hidden'), 'hidden bars visibility');
+  // Single ring, selection wrap, settings panel opacity.
+  assert.ok(css.includes('.lib-item:focus-visible')
+    && css.includes('inset 0 0 0 2px var(--accent)'), 'single cursor ring');
+  assert.ok(/#selectionBar \{[^}]*flex-wrap: wrap/.test(css),
+    'selection bar wraps');
+  assert.ok(css.includes('var(--glass-panel'), 'settings panel opaque glass');
+  console.log('frontend.test.js: v2.8.5 checks passed');
+}
+
+// v2.8.6 compare clarity + overlay stack.
+{
+  const read = (f) => readText(path.join(root, f), 'utf8');
+  const cullingJs = read('src/js/culling.js');
+  const utilJs = read('src/js/util.js');
+  const html = read('src/index.html');
+  const css = read('src/styles.css');
+  assert.ok(utilJs.includes('layoutOverlayStack')
+    && utilJs.includes("'pluginNotice', 'readerCullBar', 'exifOverlay', 'toast'"),
+    'bottom overlays stack without overlap');
+  assert.ok(css.includes('#readerCullBar, #exifOverlay, #readerMark { position: fixed; }'),
+    'stack elements share fixed coordinates');
+  assert.ok(html.includes('id="cullCompareHint"')
+    && html.includes('id="readerCompareBtn"'),
+    'compare entry points labeled');
+  assert.ok(cullingJs.includes('compareReady')
+    && cullingJs.includes('comparePickHint'), 'compare selection state text');
+  assert.ok(cullingJs.includes('compare-target')
+    && cullingJs.includes('syncCompareActions')
+    && cullingJs.includes("key === 'ArrowRight'"),
+    'compare target + rating actions + arrow focus');
+  assert.ok(cullingJs.includes('returnFocus'), 'compare close restores focus');
+  console.log('frontend.test.js: v2.8.6 checks passed');
+}
+{
+  const read = (f) => readText(path.join(root, f), 'utf8');
+  const html = read('src/index.html');
+  const folderMode = read('src/js/folder-mode.js');
+  const libraryJs = read('src/js/library.js');
+  assert.ok(html.includes('id="libFolderModeBtn"')
+    && html.includes('id="readerFolderModeBtn"'),
+    'folder mode toggle in both top bars');
+  assert.ok(folderMode.includes('folderOpenModes')
+    && folderMode.includes('toggleFolderMode'),
+    'folder mode remembered per folder');
+  assert.ok(libraryJs.includes('folderOpenMode(item.path)'),
+    'folder open respects remembered mode');
+  console.log('frontend.test.js: folder mode checks passed');
+}
+{
+  const read = (f) => readText(path.join(root, f), 'utf8');
+  assert.ok(read('src-tauri/src/core.rs').includes('is_video_name'), 'video kind');
+  assert.ok(read('src-tauri/src/library/cover.rs').includes('IShellItemImageFactory'),
+    'shell thumbnail first');
+  assert.ok(read('src/js/library.js').includes('openVideo'), 'video opens default player');
+  assert.ok(read('src/js/library-cell.js').includes('video-badge'), 'video badge/icon fallback');
+  console.log('frontend.test.js: video checks passed');
 }

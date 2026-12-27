@@ -97,10 +97,24 @@ pub fn is_text_book_name(name: &str) -> bool {
 /// formats without a parser). They are listed as unsupported
 /// items with a reason instead of vanishing or blocking the
 /// folder/archive that contains them.
+pub fn is_pdf_name(name: &str) -> bool {
+    ext_of(name) == ".pdf"
+}
+
+/// Video files: listed with a shell thumbnail, played by the OS
+/// default player (never decoded in-app).
+pub fn is_video_name(name: &str) -> bool {
+    matches!(
+        ext_of(name).as_str(),
+        ".mp4" | ".mkv" | ".avi" | ".mov" | ".wmv" | ".webm" | ".m4v"
+            | ".ts" | ".mpg" | ".mpeg" | ".flv"
+    )
+}
+
 pub fn is_unsupported_book_name(name: &str) -> bool {
     matches!(
         ext_of(name).as_str(),
-        ".pdf" | ".doc" | ".hwp" | ".xls" | ".xlsx" | ".ppt" | ".pptx" | ".odt"
+        ".doc" | ".hwp" | ".xls" | ".xlsx" | ".ppt" | ".pptx" | ".odt"
             | ".ods" | ".odp" | ".mobi" | ".azw" | ".azw3" | ".djvu"
     )
 }

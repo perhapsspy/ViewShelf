@@ -263,11 +263,10 @@ export function renderResumeBar() {
   if (els.resumeBar) els.resumeBar.classList.add('hidden');
   const status = $('resumeStatusText');
   if (status) {
-    status.textContent = slot
-      ? `${t('resume.status', {
-        name: slot.displayName || '',
-        page: formatNumber((slot.page || 0) + 1),
-      })} · ${t('resume.count', { n: formatNumber(progressSlots.length) })}`
+    // Settings shows management info only (count), never the
+    // saved list itself (v2.8.4).
+    status.textContent = progressSlots.length
+      ? t('resume.count', { n: formatNumber(progressSlots.length) })
       : t('resume.none');
   }
   refreshResumeProgressBars();

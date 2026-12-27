@@ -248,8 +248,14 @@ pub fn self_check(cache_root: &Path) -> Vec<String> {
             lines.push(format!("selfcheck seven_unpacked={unpacked}"));
             // `7z i` prints format/codec info and exits 0; it proves the
             // binary + dll actually load and run on this machine.
-            let ran = Command::new(&bin)
-                .arg("i")
+            let mut cmd = Command::new(&bin);
+            cmd.arg("i");
+            #[cfg(windows)]
+            {
+                use std::os::windows::process::CommandExt;
+                cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+            }
+            let ran = cmd
                 .stdin(Stdio::null())
                 .stdout(Stdio::null())
                 .stderr(Stdio::null())

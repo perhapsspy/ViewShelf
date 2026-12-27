@@ -4,12 +4,12 @@ import { clearAllBookOverrides, clearBookOverrideGroup, effectiveValue, setBookO
 import { clearSelection, closeContextMenu, deleteInProgress, deletePromptOpen, isContextMenuOpen, requestDeleteReaderItem, requestDeleteSelection, selectAllDisplayed, setSelectionIds } from './delete.js';
 import { duplicateMap, duplicatesOnlyOn, setDuplicatesOnly } from './library-sort.js';
 import { t } from './i18n.js';
-import { cancelPendingLibrarySearch, clearMultiSelection, flushPendingLibrarySearch, goStartScreen, libraryBasis, libraryOrder, libraryStateKey, openLibrary, parentOf, renderLibrary, setLibraryBasisOrder, setLibrarySearch, setLibraryThumbSize } from './library.js';
+import { cancelPendingLibrarySearch, clearMultiSelection, flushPendingLibrarySearch, goStartScreen, libraryBasis, libraryOrder, libraryStateKey, openLibrary, parentOf, renderLibrary, setLibraryBasisOrder, setLibrarySearch, setLibraryThumbSize, toggleFolderMode } from './library.js';
 import { isRootPath } from './breadcrumb.js';
 import { hideUi, showUi, toggleUi } from './menu.js';
 import { passwordPromptOpen } from './password.js';
 import { renamePromptOpen, requestRename } from './rename.js';
-import { closeArchiveContents, closeInfo, closeReaderContextMenu, closeToc, decideMode, endOfVolume, goToPage, goVolume, isArchiveContentsOpen, isInfoOpen, isReaderContextMenuOpen, isTocOpen, nextPage, openArchiveContents, openReaderBook, prevPage, readerMenuRecentlyClosed, renderReader, resolveAndShow, revealReaderItem, syncPageUi } from './reader.js';
+import { clearPendingPdf, closeArchiveContents, closeInfo, closeReaderContextMenu, closeToc, decideMode, endOfVolume, goToPage, goVolume, isArchiveContentsOpen, isInfoOpen, isReaderContextMenuOpen, isTocOpen, nextPage, openArchiveContents, openReaderBook, prevPage, readerMenuRecentlyClosed, renderReader, resolveAndShow, revealReaderItem, syncPageUi } from './reader.js';
 import { animateScrollBy, cancelScrollAnim } from './scroll.js';
 import { closeSettings, openSettings } from './settings.js';
 import { applyZoom, hideMagnifier, setZoomLevel, showShortcutHints } from './stage.js';
@@ -17,6 +17,7 @@ import { $, els, hooks, isFullscreen, library, libraryNavStates, multiSelectedId
 import { buildThumbs, scrollThumbIntoView } from './thumbs.js';
 import { applyImageAdjust, reapplyTrim } from './trim.js';
 import { friendlyError, saveSettings, toast } from './util.js';
+import { closeCompare, compareKey, isCompareOpen, openCompare, rateCurrentPhoto, rateSelectedPhotos, syncReaderPhotoUi } from './culling.js';
 // </imports>
 
 /* ---------- controls ---------- */
@@ -34,6 +35,7 @@ function clickTurnBlockedTarget(target) {
   return !target || !target.closest || !!target.closest(
     '.floating-bar, #thumbDrawer, #settingsPanel, #readerContextMenu,'
     + ' #archiveContentsOverlay, .edge-zone, .page-placeholder,'
+    + ' #readerCullBar, #pluginNotice, #exifOverlay, #readerMark,'
     + ' button, input, select, a');
 }
 function clickTurnOverlayOpen() {
@@ -95,12 +97,14 @@ els.pageSlider.addEventListener('input', () => {
   if (!reader) return;
   reader.page = target;
   syncPageUi();
+  syncReaderPhotoUi();
   clearTimeout(sliderTimer);
   const mine = reader;
   sliderTimer = setTimeout(() => { if (reader === mine) goToPage(target); }, 140);
 });
 els.pageSlider.addEventListener('change', () => els.pageSlider.blur());
 $('backBtn').addEventListener('click', () => {
+  clearPendingPdf(); // back to the list drops the PDF wait
   if (library.virtualArchive && reader
       && reader.item.kind === 'archive-chapter') {
     // Back to the chapter list, restoring its scroll/selection; the
@@ -175,16 +179,18 @@ function setupBarMenu(btnId, menuId) {
   const btn = $(btnId);
   const menu = $(menuId);
   if (!btn || !menu) return;
-  const entry = { btn, menu };
+  const entry = { btn, menu, open: false };
   barMenus.push(entry);
   btn.addEventListener('click', (e) => {
     e.stopPropagation();
-    const opening = menu.classList.contains('hidden');
+    const opening = !entry.open;
     for (const other of barMenus) {
+      other.open = false;
       other.menu.classList.add('hidden');
       other.btn.setAttribute('aria-expanded', 'false');
     }
     if (opening) {
+      entry.open = true;
       menu.classList.remove('hidden');
       btn.setAttribute('aria-expanded', 'true');
     }
@@ -192,26 +198,45 @@ function setupBarMenu(btnId, menuId) {
   menu.addEventListener('click', (e) => {
     if (e.target.closest && e.target.closest(
       'select, input, label, .book-setting-row, [data-reset-group], #bookSettingsResetAll')) return;
+    entry.open = false;
     menu.classList.add('hidden');
     btn.setAttribute('aria-expanded', 'false');
   });
+}
+export function closeBarMenus() {
+  let closed = false;
+  for (const entry of barMenus) {
+    if (entry.open) {
+      entry.open = false;
+      entry.menu.classList.add('hidden');
+      entry.btn.setAttribute('aria-expanded', 'false');
+      closed = true;
+    }
+  }
+  return closed;
+}
+export function anyBarMenuOpen() {
+  return barMenus.some((entry) => entry.open);
 }
 setupBarMenu('basisSortBtn', 'basisSortMenu');
 setupBarMenu('libMoreBtn', 'libMoreMenu');
 setupBarMenu('readerMoreBtn', 'readerMoreMenu');
 const readerRevealBtn = $('readerRevealBtn');
 if (readerRevealBtn) readerRevealBtn.addEventListener('click', revealReaderItem);
+const readerDeleteBtn = $('readerDeleteBtn');
+if (readerDeleteBtn) readerDeleteBtn.addEventListener('click', (e) => requestDeleteReaderItem(!!e.shiftKey));
 const archiveContentsBtn = $('archiveContentsBtn');
 if (archiveContentsBtn) {
   archiveContentsBtn.addEventListener('click', () => openArchiveContents());
 }
 document.addEventListener('click', (e) => {
-  for (const { btn, menu } of barMenus) {
-    if (!menu.classList.contains('hidden')
-        && !(menu.contains && menu.contains(e.target))
-        && e.target !== btn) {
-      menu.classList.add('hidden');
-      btn.setAttribute('aria-expanded', 'false');
+  for (const entry of barMenus) {
+    if (entry.open
+        && !(entry.menu.contains && entry.menu.contains(e.target))
+        && e.target !== entry.btn) {
+      entry.open = false;
+      entry.menu.classList.add('hidden');
+      entry.btn.setAttribute('aria-expanded', 'false');
     }
   }
 }, true);
@@ -319,6 +344,12 @@ if (bookResetAllBtn) {
   });
 }
 $('libOpenFolderBtn').addEventListener('click', pickFolder);
+const libHomeBtn = $('libHomeBtn');
+if (libHomeBtn) libHomeBtn.addEventListener('click', () => goStartScreen());
+for (const id of ['libFolderModeBtn', 'readerFolderModeBtn']) {
+  const btn = $(id);
+  if (btn) btn.addEventListener('click', () => toggleFolderMode());
+}
 /* File open has no button (folder button only in the bar);
    Ctrl+O, drag-and-drop, and Explorer context menu cover it. */
 async function pickFile() {
@@ -478,6 +509,12 @@ document.addEventListener('keydown', (e) => {
     showShortcutHints();
     return;
   }
+  if (isCompareOpen()) {
+    e.preventDefault();
+    if (e.key === 'Escape') closeCompare();
+    else compareKey(e.key);
+    return;
+  }
   if (e.key === 'Escape' && isArchiveContentsOpen()) {
     e.preventDefault();
     closeArchiveContents();
@@ -496,6 +533,11 @@ document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape' && isReaderContextMenuOpen()) {
     e.preventDefault();
     closeReaderContextMenu();
+    return;
+  }
+  if (e.key === 'Escape' && anyBarMenuOpen()) {
+    e.preventDefault();
+    closeBarMenus();
     return;
   }
   // Archive contents is modal: only Esc/Alt (above) act while open,
@@ -535,6 +577,20 @@ document.addEventListener('keydown', (e) => {
     else closeSettings();
     return;
   }
+  /* Settings/help open: behind-the-panel shortcuts are dead
+     (v2.8.5). Esc, F11/Alt+Enter and Ctrl+, above still work;
+     ?/h closes help. Everything else (F, Delete, page/volume
+     keys, library keys, Ctrl+O/F/A) must not fire behind. */
+  const settingsOpen = !els.settingsPanel.classList.contains('hidden');
+  const helpOpen = !$('helpOverlay').classList.contains('hidden');
+  if (settingsOpen || helpOpen) {
+    if (helpOpen && !settingsOpen
+        && (e.key === '?' || e.key.toLowerCase() === 'h')
+        && !(e.ctrlKey || e.metaKey || e.altKey)) {
+      $('helpOverlay').classList.add('hidden');
+    }
+    return;
+  }
   const tag = document.activeElement && document.activeElement.tagName;
   if (tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA') return;
   // Conventional shortcuts (Honeyview/Bandiview habits): Ctrl+F finds
@@ -568,18 +624,20 @@ document.addEventListener('keydown', (e) => {
   // Character shortcuts must never fire with Ctrl/Meta/Alt held
   // (Ctrl+F is find, not fullscreen). Shift stays allowed (Shift+R, ?).
   if (e.ctrlKey || e.metaKey || e.altKey) return;
-  if (e.key === 'Tab' && view === 'reader'
-      && els.settingsPanel.classList.contains('hidden')
-      && $('helpOverlay').classList.contains('hidden')) {
-    // Tab toggles the bars only from the stage; once focus is on a
-    // control (slider, drawer cell, menu item) Tab is standard
-    // focus navigation so every control stays keyboard-reachable.
+  if (e.key === 'Tab' && view === 'reader') {
+    // Tab from the stage shows the bars and focuses the first
+    // control (v2.8.5); once focus is on a control, Tab is
+    // standard focus navigation. Hidden bars are inert, so
+    // focus can never land in an invisible bar.
     const ae = document.activeElement;
-    const inControl = ae && ae !== document.body
-      && ae.closest('#readerTopBar, #readerBottomBar, #thumbDrawer, .bar-menu');
+    const inControl = ae && ae !== document.body && ae.closest
+      && ae.closest('#readerTopBar, #readerBottomBar, #thumbDrawer, .bar-menu, #readerCullBar, #pluginNotice');
     if (!inControl) {
       e.preventDefault();
-      toggleUi();
+      showUi();
+      const first = document.querySelector(
+        '#readerTopBar button:not([disabled]):not(.hidden)');
+      if (first) first.focus();
       return;
     }
     showUi();
@@ -612,12 +670,44 @@ document.addEventListener('keydown', (e) => {
     if (k === 'i') { els.metaToggleBtn.click(); return; }
     if (k === 'v') { $('viewToggleBtn').click(); return; }
     if (k === 'u') { $('duplicatesOnlyBtn').click(); return; }
+    if (/^[0-5]$/.test(k)) { rateSelectedPhotos({ rating: Number(k) }); return; }
+    if (k === 'p') { rateSelectedPhotos({ flag: 'pick' }); return; }
+    if (k === 'x') { rateSelectedPhotos({ flag: 'reject' }); return; }
+    if (k === 'c') {
+      const photos = library.items.filter(
+        (i) => multiSelectedIds.has(i.id) && i.kind === 'photo');
+      openCompare(photos);
+      return;
+    }
     return;
   }
   if (view !== 'reader') return;
   if (e.key === '.') { $('readerMoreBtn').click(); return; }
   if (e.key.toLowerCase() === 'c' && reader && reader.textBook) {
     $('tocBtn').click(); return;
+  }
+  if (e.key.toLowerCase() === 'c' && reader && reader.photoBook) {
+    const items = reader.pages.slice(reader.page, reader.page + 4)
+      .filter((pg) => pg.source)
+      .map((pg) => ({
+        kind: 'photo', path: pg.source,
+        name: pg.name, fileName: pg.name,
+      }));
+    if (items.length >= 2) openCompare(items);
+    else toast(t('cull.compareNeed'));
+    return;
+  }
+  if (reader && reader.photoBook && /^[0-5]$/.test(e.key)) {
+    rateCurrentPhoto({ rating: Number(e.key) });
+    return;
+  }
+  if (reader && reader.photoBook && e.key.toLowerCase() === 'p') {
+    rateCurrentPhoto({ flag: 'pick' });
+    return;
+  }
+  if (reader && reader.photoBook && e.key.toLowerCase() === 'x') {
+    rateCurrentPhoto({ flag: 'reject' });
+    return;
   }
   if (e.key.toLowerCase() === 'e') {
     if (e.shiftKey) $('readerRevealBtn').click();
@@ -647,6 +737,12 @@ document.addEventListener('keydown', (e) => {
     animateScrollBy(scroller, (down ? 1 : -1) * scroller.clientHeight * fraction);
     return;
   }
+  // Hidden mode controls stay dead in PDF/photo/text books:
+  // 5 (webtoon preset; photo rating 5 already handled above),
+  // M (mode), D (spread), R (direction; Shift+R rotate stays).
+  const modeKeysHidden = reader
+    && (reader.pdfBook || reader.photoBook || reader.textBook);
+  if (modeKeysHidden && e.key === '5') return;
   if (/^[0-9]$/.test(e.key) && !e.ctrlKey && !e.metaKey && !e.altKey) {
     const presets = {
       5: [{ mode: 'webtoon' }, t('preset.webtoon')],
@@ -687,11 +783,11 @@ document.addEventListener('keydown', (e) => {
       setZoomLevel(zoom - 0.25); break;
     default:
       switch (e.key.toLowerCase()) {
-        case 'm': els.modeBtn.click(); break;
-        case 'd': els.spreadBtn.click(); break;
+        case 'm': if (!modeKeysHidden) els.modeBtn.click(); break;
+        case 'd': if (!modeKeysHidden) els.spreadBtn.click(); break;
         case 'r':
           if (e.shiftKey) { setRotation((rotation + 90) % 360); applyZoom(); }
-          else els.directionBtn.click();
+          else if (!modeKeysHidden) els.directionBtn.click();
           break;
         case 'a': cycleFit(); break;
         case 't': toggleThumbs(); break;

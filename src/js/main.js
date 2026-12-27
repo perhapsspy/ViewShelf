@@ -3,13 +3,14 @@
    type=module after the classic core.js + bridge.js scripts, so
    window.ComicCore and window.viewer already exist. */
 // <imports>
-import { multiSelectClick, openItemContextMenu, selectionChanged, setSelectionIds, showConfirmPrompt, toggleSelectItem, updateSelectionBar } from './delete.js';
+import { multiSelectClick, openItemContextMenu, requestDelete, selectionChanged, setSelectionIds, showConfirmPrompt, toggleSelectItem, updateSelectionBar } from './delete.js';
 import { applyI18n, setLanguage } from './i18n.js';
 import { loadResumeSlot, openLibrary, renderLibrary } from './library.js';
-import { openReaderBook, renderBook, resolveAndShow, upgradeVisiblePages } from './reader.js';
+import { clearPendingPdf, nextPage, openReaderBook, renderBook, renderReader, resolveAndShow, retryPendingPdf, upgradeVisiblePages } from './reader.js';
+import { initCullSelectionButtons, initPluginProgress, initConvertProgress, initUpdateUi, refreshMarkBadges, seedMarksFromItems, syncFilterChips, syncNoticeLifecycle } from './culling.js';
 import { applySettingsToUi, scheduleSettingsInit } from './settings.js';
 import { renderShortcutTables } from './shortcuts.js';
-import { $, hooks, normalizeSettings, reader, setIsFullscreen, setSettings, settings, view } from './state.js';
+import { $, hooks, library, normalizeSettings, reader, setIsFullscreen, setSettings, settings, view } from './state.js';
 import { logEvent } from './util.js';
 import { syncWebtoonImgHeight } from './webtoon.js';
 // </imports>
@@ -37,7 +38,24 @@ hooks.multiSelectClick = multiSelectClick;
 hooks.itemContextMenu = openItemContextMenu;
 hooks.selectionChanged = selectionChanged;
 hooks.openRename = openRename;
-hooks.onLibraryRendered = updateSelectionBar;
+hooks.onLibraryRendered = () => {
+  syncNoticeLifecycle();
+  seedMarksFromItems(library.items);
+  updateSelectionBar();
+  syncFilterChips();
+  refreshMarkBadges();
+};
+hooks.rerenderLibrary = () => renderLibrary({ preserveScroll: true });
+hooks.requestDelete = requestDelete;
+hooks.nextPage = nextPage;
+hooks.rerenderReader = renderReader;
+hooks.retryPdfOpen = retryPendingPdf;
+hooks.clearPendingPdf = clearPendingPdf;
+initCullSelectionButtons();
+initPluginProgress();
+initUpdateUi();
+initConvertProgress();
+hooks.resolveTarget = resolveAndShow;
 hooks.toggleSelectItem = toggleSelectItem;
 hooks.setSelectionIds = setSelectionIds;
 hooks.inlineRenameState = inlineRenameState;

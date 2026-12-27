@@ -82,11 +82,27 @@ pub(crate) fn pages_json(images: Vec<PageImage>, cache_root: &Path, cancelled: &
             paths[i] = img.path.clone();
         }
     }
+    // RAW folder pages serve the extracted preview JPEG (plugin
+    // develop when installed); the original path rides along as
+    // `source` for rating/EXIF. A RAW without a usable preview
+    // keeps its path and the reader placeholder explains.
+    for (img, path) in images.iter().zip(paths.iter_mut()) {
+        if is_raw_name(&img.name) {
+            if let Some(served) = photo_page_jpeg(&img.path, cache_root) {
+                *path = served;
+            }
+        }
+    }
     Value::Array(
         images
             .into_iter()
             .zip(paths)
-            .map(|(img, path)| json!({ "name": img.name, "path": path.to_string_lossy() }))
+            .map(|(img, path)| json!({
+                "name": img.name,
+                "path": path.to_string_lossy(),
+                "source": img.path.to_string_lossy(),
+                "raw": is_raw_name(&img.name),
+            }))
             .collect(),
     )
 }
@@ -127,6 +143,19 @@ pub(crate) fn is_meta_info_name(norm: &str) -> bool {
         norm.to_lowercase().as_str(),
         "info" | "readme" | "정보" | "작품정보"
     )
+}
+
+/// Stricter name test for flat image books: only files actually
+/// named as information are absorbed; a generic 설명.txt beside
+/// flat images stays a text chapter.
+pub(crate) fn is_info_named(norm: &str) -> bool {
+    if norm.contains('/') {
+        return false;
+    }
+    let lower = norm.to_lowercase();
+    let stem = lower.rsplit_once('.').map(|(s, _)| s).unwrap_or(&lower);
+    matches!(stem, "info" | "readme" | "정보" | "작품정보")
+        || matches!(ext_of(norm).as_str(), ".nfo" | ".md")
 }
 
 /// The root info files of an archive, when every text book in it
@@ -354,6 +383,18 @@ pub fn open_book(
             }
             return open_archive_item(item, cache_root, on_progress, cancelled);
         }
+        "photo" => {
+            if !is_raw_name(&item.path) {
+                return Err("지원하지 않는 파일 형식이야.".to_string());
+            }
+            return open_photo_book(item, cache_root, cancelled);
+        }
+        "pdf" => {
+            if !is_pdf_name(&item.path) {
+                return Err("지원하지 않는 파일 형식이야.".to_string());
+            }
+            return open_pdf_book(item, cache_root);
+        }
         "unsupported" => {
             return Err("지원하지 않는 파일 형식이야.".to_string());
         }
@@ -390,14 +431,110 @@ pub fn open_book(
     if metadata.is_some() {
         out_item.metadata = metadata.clone();
     }
+    // A folder of photos opened as a book (clicked from its
+    // parent) is still a photo book: rating bar, RAW preview
+    // state and the develop entry point must show, exactly as
+    // when a single RAW is opened from the library list. A
+    // JPEG-only folder counts too (v2.8.5): camera JPEG shoots
+    // have no RAW to trigger culling mode, and the rating bar
+    // was missing for exactly those folders.
+    let has_raw = images.iter().any(|img| is_raw_name(&img.name));
+    let jpeg_only = !images.is_empty() && images.iter().all(|img| {
+        matches!(ext_of(&img.name).as_str(), ".jpg" | ".jpeg" | ".jfif")
+    });
+    let photo_book = has_raw || jpeg_only;
     Ok(with_metadata(
         json!({
             "item": out_item,
             "pages": pages_json(images, cache_root, cancelled),
             "streaming": false,
+            "photoBook": photo_book,
+            "rawPluginInstalled": plugin_available("raw"),
         }),
         &metadata,
     ))
+}
+
+/// Photo book: every photo/image in the same folder as pages
+/// (RAW+JPEG pairs collapsed), streaming so previews/develops
+/// materialize on demand through get_pages. startPage points at
+/// the clicked photo. `photoBook` tells the frontend culling
+/// keys and the plugin notice apply.
+pub(crate) fn open_photo_book(
+    item: &Item,
+    cache_root: &Path,
+    cancelled: &(dyn Fn() -> bool + Sync),
+) -> Result<Value, String> {
+    let _ = cache_root;
+    let path = Path::new(&item.path);
+    let parent = path.parent().unwrap_or(Path::new("")).to_path_buf();
+    let images = collect_images_cancellable(&parent, false, cancelled);
+    if cancelled() {
+        return Err("취소됨".to_string());
+    }
+    let start_page = images.iter().position(|i| i.path == path).unwrap_or(0);
+    if images.is_empty() {
+        return Err("RAW 미리보기를 찾지 못했어.".to_string());
+    }
+    let pages: Vec<Value> = images
+        .iter()
+        .map(|img| {
+            json!({
+                "name": img.name,
+                "entry": img.path.to_string_lossy(),
+                "size": fs::metadata(fs_path(&img.path)).map(|m| m.len()).unwrap_or(0),
+                "path": null,
+                "source": img.path.to_string_lossy(),
+                "raw": is_raw_name(&img.name),
+            })
+        })
+        .collect();
+    Ok(json!({
+        "item": item,
+        "pages": pages,
+        "streaming": true,
+        "photoBook": true,
+        "startPage": start_page,
+        "rawPluginInstalled": plugin_available("raw"),
+    }))
+}
+
+/// PDF book through the PDF plugin; without it the frontend
+/// shows the install notice bar (error token PLUGIN_PDF_MISSING).
+pub(crate) fn open_pdf_book(item: &Item, cache_root: &Path) -> Result<Value, String> {
+    let _ = cache_root;
+    if !plugin_available("pdf") {
+        return Err("PLUGIN_PDF_MISSING".to_string());
+    }
+    let count = plugin_page_count("pdf", Path::new(&item.path))
+        .map_err(|code| {
+            // Load-side failures (missing/hash/api/dependency)
+            // route to the plugin notice bar, which shows the
+            // broken state and the reinstall path.
+            if code.starts_with("plugin_") && code != "plugin_render_failed" {
+                "PLUGIN_PDF_MISSING".to_string()
+            } else {
+                "PDF를 열지 못했어.".to_string()
+            }
+        })?;
+    let pages: Vec<Value> = (0..count)
+        .map(|i| {
+            json!({
+                "name": format!("{}.jpg", i + 1),
+                "entry": format!("pdf:{i}"),
+                "size": 0,
+                "path": null,
+                "source": item.path,
+                "raw": false,
+            })
+        })
+        .collect();
+    Ok(json!({
+        "item": item,
+        "pages": pages,
+        "streaming": true,
+        "pdfBook": true,
+    }))
 }
 
 pub(crate) fn open_archive_item(
@@ -472,6 +609,9 @@ pub(crate) fn open_archive_item(
             page_count: None,
             nested_entry: Some(child_chain),
             metadata: None,
+            rating: 0,
+            flag: String::new(),
+            paired_jpeg: false,
         }
     };
     let metadata = archive_metadata(&effective, &contents, cancelled);
@@ -489,11 +629,22 @@ pub(crate) fn open_archive_item(
     // information, not chapters (see meta_info_entries). Shapes:
     // wrapper folder / chapter subfolders holding the pages, or
     // nested archive(s) with no direct pages (info + inner.zip).
-    let meta_shape = (!images.is_empty()
-        && (!structure.strip_prefix.is_empty() || !structure.chapters.is_empty()))
+    // Flat images + root info files qualify too: meta_info_entries
+    // already requires every text book to be a small root info file,
+    // so a real novel beside the images keeps the chapter list.
+    let meta_shape = !images.is_empty()
         || (images.is_empty() && !nested.is_empty());
+    let flat_images = !images.is_empty()
+        && structure.strip_prefix.is_empty() && structure.chapters.is_empty();
     let meta_entries = if meta_shape && unsupported.is_empty() {
-        meta_info_entries(&contents, &texts)
+        let entries = meta_info_entries(&contents, &texts);
+        if flat_images
+            && !entries.iter().all(|e| is_info_named(&entry_norm(&e.name)))
+        {
+            Vec::new()
+        } else {
+            entries
+        }
     } else {
         Vec::new()
     };
@@ -662,6 +813,9 @@ pub(crate) fn open_archive_item(
                     page_count: Some(*count),
                     nested_entry: item.nested_entry.clone(),
                     metadata: None,
+                    rating: 0,
+                    flag: String::new(),
+                    paired_jpeg: false,
                 });
             }
         } else if !images.is_empty() {
@@ -684,6 +838,9 @@ pub(crate) fn open_archive_item(
                 page_count: Some(images.len()),
                 nested_entry: item.nested_entry.clone(),
                 metadata: None,
+                rating: 0,
+                flag: String::new(),
+                paired_jpeg: false,
             });
         }
         for entry in &nested {
@@ -713,6 +870,9 @@ pub(crate) fn open_archive_item(
                 page_count: None,
                 nested_entry: Some(child_chain),
                 metadata: None,
+                rating: 0,
+                flag: String::new(),
+                paired_jpeg: false,
             });
         }
         for entry in &texts {
@@ -752,7 +912,7 @@ pub(crate) fn open_archive_item(
     if pages.is_empty() {
         return Err("이미지를 찾지 못했어.".to_string());
     }
-    Ok(with_info_texts(with_metadata(
+    let mut result = with_info_texts(with_metadata(
         json!({
             "item": out_item,
             "pages": pages,
@@ -760,7 +920,30 @@ pub(crate) fn open_archive_item(
             "totalBytes": total_image_bytes,
         }),
         &metadata,
-    ), &info_texts))
+    ), &info_texts);
+    // Convert suggestion only for LARGE streaming-unfriendly
+    // single archives (non-ZIP container, RAR/7z solid paging,
+    // >= 100MiB). Nested/chapter items never suggest: conversion
+    // is refused for them (v2.8.5), so suggesting it would offer
+    // an action that cannot run. Small archives page fine as-is;
+    // conversion stays available in the 더보기 menu. A deflated
+    // ZIP is random-access per entry, so it never suggests.
+    const CONVERT_SUGGEST_MIN_BYTES: u64 = 100 * 1024 * 1024;
+    let file_bytes = fs::metadata(fs_path(Path::new(&item.path)))
+        .map(|m| m.len()).unwrap_or(0);
+    let large = file_bytes.max(total_image_bytes)
+        >= CONVERT_SUGGEST_MIN_BYTES;
+    let reason = if !large || !chain.is_empty()
+        || item.kind != "archive"
+    {
+        None
+    } else if contents.zip.is_none() {
+        Some("solid")
+    } else { None };
+    if let Some(reason) = reason {
+        result["convertSuggestion"] = json!({ "reason": reason });
+    }
+    Ok(result)
 }
 
 /// Resolve any entry path into a library view or a reader view with
@@ -787,10 +970,12 @@ pub fn resolve_target(
             .file_name()
             .map(|s| s.to_string_lossy().into_owned())
             .unwrap_or_default();
-        let is_archive = is_text_book_name(&name)
-            || is_archive_name(&name)
-            || split_part_info(&name).is_some()
-            || sniff_file(target, 512).is_some();
+        let is_archive = !is_raw_name(&name)
+            && !is_pdf_name(&name)
+            && (is_text_book_name(&name)
+                || is_archive_name(&name)
+                || split_part_info(&name).is_some()
+                || sniff_file(target, 512).is_some());
         if is_archive {
             let siblings: Vec<Item> = scan_folder(&parent)
                 .into_iter()
@@ -818,8 +1003,38 @@ pub fn resolve_target(
             if book.get("chapters").is_some() {
                 book["type"] = json!("archive-library");
                 book["parentPath"] = json!(parent.to_string_lossy());
+                book["siblings"] = json!(siblings);
+                book["index"] = json!(index.unwrap_or(0));
                 return Ok(book);
             }
+            book["type"] = json!("book");
+            book["siblings"] = json!(siblings);
+            book["index"] = json!(index.unwrap_or(0));
+            book["parentPath"] = json!(parent.to_string_lossy());
+            return Ok(book);
+        }
+        if is_raw_name(&name) || is_pdf_name(&name) {
+            let kind = if is_raw_name(&name) { "photo" } else { "pdf" };
+            let siblings: Vec<Item> = scan_folder(&parent)
+                .into_iter()
+                .filter(|i| i.kind != "container" && i.kind != "unsupported")
+                .collect();
+            let index = siblings.iter().position(|i| Path::new(&i.path) == target);
+            let item = match index {
+                Some(i) => siblings[i].clone(),
+                None => {
+                    let entry = Entry {
+                        name: name.clone(),
+                        path: target.to_path_buf(),
+                        is_dir: false,
+                        is_symlink: false,
+                        size: md.len(),
+                        mtime: mtime_ms(&md),
+                    };
+                    to_item(&entry, kind)
+                }
+            };
+            let mut book = open_book(&item, cache_root, on_progress, cancelled)?;
             book["type"] = json!("book");
             book["siblings"] = json!(siblings);
             book["index"] = json!(index.unwrap_or(0));
@@ -854,7 +1069,13 @@ pub fn resolve_target(
                 page_count: None,
                 nested_entry: None,
                 metadata: metadata.clone(),
+                rating: 0,
+                flag: String::new(),
+                paired_jpeg: false,
             };
+            // An image opened directly is a photo book too
+            // (v2.8.5): rating bar/EXIF over the folder's images,
+            // starting at the clicked one.
             return Ok(with_metadata(
                 json!({
                     "type": "book",
@@ -864,6 +1085,8 @@ pub fn resolve_target(
                     "index": 0,
                     "parentPath": parent.parent().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default(),
                     "startPage": start_page,
+                    "photoBook": true,
+                    "rawPluginInstalled": plugin_available("raw"),
                 }),
                 &metadata,
             ));
@@ -909,6 +1132,9 @@ pub fn resolve_target(
                     page_count: None,
                     nested_entry: None,
                     metadata: None,
+                    rating: 0,
+                    flag: String::new(),
+                    paired_jpeg: false,
                 }
             }
         };

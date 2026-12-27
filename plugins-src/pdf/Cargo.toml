@@ -1,0 +1,21 @@
+[package]
+name = "viewshelf-plugin-pdf"
+version = "2.8.0"
+edition = "2021"
+description = "ViewShelf PDF render plugin (optional DLL, pdfium)"
+
+[lib]
+name = "viewshelf_pdf"
+crate-type = ["cdylib"]
+
+[dependencies]
+image = { version = "0.25", default-features = false, features = ["jpeg"] }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_LibraryLoader"] }
+
+[profile.release]
+lto = true
+codegen-units = 1
+strip = true
+opt-level = 3

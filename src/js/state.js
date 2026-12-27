@@ -50,6 +50,11 @@ export const SETTING_DEFAULTS = {
   autoNextVolume: true, startMode: 'windowed',
   libraryView: 'grid', parseNameTags: true,
   language: 'auto', // 'auto' | 'ko' | 'en' (v2.0.0)
+  // Photo culling + plugins (v2.8.0); backend defaults must match.
+  cullAutoAdvance: true, cullWriteXmp: true, cullPairDelete: true,
+  exifOverlay: false, histogram: false,
+  pluginNoticeRawDismissed: false, pluginNoticePdfDismissed: false,
+  autoUpdateCheck: true, convertDismissedPaths: [],
 };
 export function normalizeSettings() {
   // Legacy single librarySort -> basis + order, before defaults
@@ -162,6 +167,15 @@ export const hooks = {
   setSelectionIds: null, // delete.js, rubber-band result
   inlineRenameState: null, // rename.js, pending inline edit for a cell
   startInlineRename: null, // rename.js, name click in library
+  rerenderLibrary: null, // library.js, culling filter changes
+  requestDelete: null, // delete.js, reject bulk delete
+  nextPage: null, // reader.js, rating auto-advance
+  rerenderReader: null, // reader.js, plugin installed mid-read
+  retryPdfOpen: null, // reader/library, PDF plugin installed
+  clearPendingPdf: null, // reader, drop pending PDF open
+  resolveTarget: null, // reader, converted file open
+  confirmPrompt: null, // delete.js confirmation popup
+  syncPluginSettings: null, // settings.js plugin rows
 };
 
 normalizeSettings();

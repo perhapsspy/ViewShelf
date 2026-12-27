@@ -6,8 +6,10 @@
 
 Usually one of the following:
 
-- **Unsupported format**: PDF and legacy DOC/HWP are not
-  supported. Archives must be ZIP/CBZ/RAR/CBR/7z/CB7/TAR-family;
+- **Unsupported format**: legacy DOC/HWP are not supported,
+  and PDF needs the optional pdfium plugin (opening a PDF
+  without it shows the install notice bar). Archives must be
+  ZIP/CBZ/RAR/CBR/7z/CB7/TAR-family;
   documents must be EPUB/TXT/DOCX/HWPX. Formats are detected by
   file signature, so a file with a wrong extension still opens.
 - **Damaged file**: an unfinished download or a corrupted file
@@ -80,7 +82,9 @@ log" in settings. The log records no filenames or paths.
 
 ## What about privacy? What is stored where?
 
-- **No network transfer**: nothing is sent over the network.
+- **Network**: used only for the startup update check (can be
+  turned off in settings) and for plugin or update downloads
+  you click. Nothing about your library is sent.
 - **Log (`viewshelf.log`)**: written next to the DB and records
   **no filenames, paths, titles, or author names** — only the
   stage (open/scan/extract), error kind, file extension, and
@@ -96,6 +100,8 @@ log" in settings. The log records no filenames or paths.
   - Per-folder view basis/sort: up to 1,000 entries
   - Per-book settings: up to 5,000 entries
   - Folder index cache: up to 1,000 entries
+  - Photo rating marks: photo path, rating, and pick/reject flag
+  - Paths where the convert-to-ZIP suggestion was dismissed
 
   Thumbnail encryption and DPAPI-wrapped passwords do not hide
   these paths, so the DB file itself is not meant for sharing —
@@ -122,27 +128,51 @@ log" in settings. The log records no filenames or paths.
   shows how many go to the Recycle Bin and how many are deleted
   permanently.
 - Split archives delete all parts together. Items inside an
-  archive cannot be deleted.
+  archive cannot be deleted individually: deleting a chapter
+  or nested archive deletes the whole outer file, and the next
+  volume shown is the next item outside it.
 
 ## Is there auto-update?
 
-No. Download the new zip and replace `viewshelf.exe` only.
-Settings, thumbnails, and records live in `viewshelf.db` next to
-the exe and carry over. If you move the exe to another folder,
-the Explorer context menu re-registers to the new path on next
-launch.
+The app checks for a new version at startup (turn it off in
+settings if you prefer) and shows a notice bar when one exists.
+Nothing downloads until you click: the new exe is hash-verified,
+the current one is kept as `.exe.old`, and the app restarts into
+the new version. The old exe is deleted only after the new
+version has started successfully; if the restart fails, the old
+exe is restored. Manual updating works too: download the new
+zip and replace `viewshelf.exe` only. Settings, thumbnails, and
+records live in `viewshelf.db` next to the exe and carry over.
+If you move the exe to another folder, the Explorer context
+menu re-registers to the new path on next launch.
 
 ## What about macOS support?
 
 ViewShelf is currently Windows-only. No macOS build is provided,
 and there is no confirmed plan for one.
 
-## Why isn't PDF supported?
+## How do I open PDFs?
 
-ViewShelf focuses on image collections (archives and image
-folders) and text-document bodies (EPUB/TXT/DOCX/HWPX). PDF is
-outside the current scope, so PDF files don't open and don't
-appear as readable items. Use a dedicated PDF viewer for PDFs.
+The PDF engine (pdfium) is an optional plugin so the core exe
+stays small. Opening a PDF shows an install notice bar at the
+bottom; clicking download verifies the hash, places the files
+in `plugins/` next to the exe, and the PDF opens right away.
+You can also install from Settings (Advanced > Plugins). For
+manual placement, put the release zip as-is, or its DLL, into
+the `plugins/` folder next to the exe (or the settings folder's
+`plugins/`); only those two folders are searched, and a zip
+installs on first use. Plugins load when first used, not at
+startup. The network is used for the startup update check (can
+be turned off) and when you click download.
+
+## How are RAW photos shown? Where do ratings go?
+
+The core extracts the embedded preview JPEG from the RAW file.
+With the RAW develop plugin, uncompressed TIFF/DNG develops
+from sensor data and compressed RAW uses its largest embedded
+preview. Ratings and pick/reject marks save to `.xmp` sidecars
+and the DB in parallel, so other tools (Lightroom, …) share
+them.
 
 ## How do I turn off continue-viewing (resume) saving?
 

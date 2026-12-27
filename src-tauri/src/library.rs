@@ -88,7 +88,20 @@ pub struct Item {
     /// ComicInfo.xml metadata, when the book carries one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub metadata: Option<Metadata>,
+    /// Photo culling mark (kind "photo"): 0 unrated, 1..=5
+    /// stars; flag "pick" | "reject" | "" (reject only here,
+    /// never a negative rating). Filled from the
+    /// DB/XMP at scan time by main.rs; 0/"" elsewhere.
+    #[serde(default, skip_serializing_if = "is_zero_i32")]
+    pub rating: i32,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub flag: String,
+    /// RAW+JPEG pair absorbed into this photo item.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub paired_jpeg: bool,
 }
+
+pub(crate) fn is_zero_i32(v: &i32) -> bool { *v == 0 }
 
 pub(crate) fn is_false(b: &bool) -> bool { !*b }
 
@@ -133,6 +146,10 @@ mod open;
 mod cache;
 #[path = "library/text.rs"]
 mod text;
+#[path = "library/photo.rs"]
+mod photo;
+#[path = "library/plugin.rs"]
+mod plugin;
 
 #[cfg(test)]
 #[path = "library/tests.rs"]
@@ -179,5 +196,43 @@ pub use open::{open_book, resolve_target};
 pub(crate) use open::*;
 #[allow(unused_imports)]
 pub use cache::{prune_cache, prepare_cache_root, self_check};
+pub use photo::{is_raw_name, is_photo_name, raw_preview, photo_exif, jpeg_exif, paired_jpeg, jpeg_has_raw_pair, read_xmp_mark, write_xmp_mark, normalize_mark, xmp_sidecar_path, ExifInfo, PhotoMark, RAW_EXTS};
+#[allow(unused_imports)]
+pub(crate) use photo::*;
+pub use pages::photo_page_jpeg;
+pub use plugin::{convert_archive, convert_preview, cancel_convert, check_update, download_update, apply_update_and_restart, cleanup_old_exe, confirm_update_start, set_plugins_base, plugins_dir, plugin_status, all_plugin_status, plugin_available, plugin_page_count, plugin_render, download_plugin, plugin_dll_name, plugin_zip_name, PluginStatus};
+#[allow(unused_imports)]
+pub(crate) use plugin::*;
 #[allow(unused_imports)]
 pub(crate) use cache::*;
+
+
+/// Fill rating/flag on photo items: DB first, XMP sidecar as
+/// fallback (imported into the DB so later scans skip the file
+/// read). Only photo items pay the sidecar stat.
+pub fn decorate_photo_marks(items: &mut [Item]) {
+    let paths: Vec<String> = items
+        .iter()
+        .filter(|i| i.kind == "photo")
+        .map(|i| i.path.clone())
+        .collect();
+    if paths.is_empty() {
+        return;
+    }
+    let marks = crate::db::photo_marks_for(&paths);
+    for item in items.iter_mut() {
+        if item.kind != "photo" {
+            continue;
+        }
+        if let Some((rating, flag)) = marks.get(&item.path) {
+            item.rating = *rating;
+            item.flag = flag.clone();
+        } else if let Some(mark) =
+            photo::read_xmp_mark(std::path::Path::new(&item.path))
+        {
+            crate::db::save_photo_mark(&item.path, mark.rating, mark.flag);
+            item.rating = mark.rating;
+            item.flag = mark.flag.to_string();
+        }
+    }
+}
