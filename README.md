@@ -72,18 +72,6 @@ Windows needs Rust stable MSVC, VS Build Tools C++, WebView2, Python 3. GitHub A
 - LibRaw 202611 snapshot in the RAW plugin, for Nikon HE/HE* and ZR support. LGPL-2.1, separate DLL. https://github.com/LibRaw/LibRaw
 - Tauri and Rust crates under their own licenses, listed in the app's About section
 
-## Code signing policy
-
-Free code signing provided by SignPath.io, certificate by SignPath Foundation.
-
-Signing is being set up. Until a signed release is published, downloads remain unsigned. Only binaries built from this repository by its GitHub Actions workflow are submitted for signing.
-
-- Authors/committers: Kyoungup Jung ([@perhapsspy](https://github.com/perhapsspy))
-- Reviewers: Kyoungup Jung ([@perhapsspy](https://github.com/perhapsspy))
-- Approvers: Kyoungup Jung ([@perhapsspy](https://github.com/perhapsspy))
-
-Privacy policy: no telemetry or personal data transmission. Network use is limited to the startup update check (can be turned off) and plugin or update downloads you click.
-
 ## Changelog
 
 [CHANGELOG.md](CHANGELOG.md) (Korean)
