@@ -956,6 +956,64 @@ console.log('frontend.test.js: v1.6.0 static checks passed');
   assert.ok(pages.pageSatisfies(bookPages[0], pages.displayVariant(1000)));
   assert.ok(!pages.pageSatisfies(bookPages[0], pages.ORIGINAL_VARIANT));
 
+  // Frontier regression: reading catches up with an in-flight
+  // prefetch batch. ensurePages for the already-queued visible
+  // page must wait for that batch to settle (then report true so
+  // the reader re-renders), not resolve immediately and leave
+  // the loading placeholder up forever.
+  {
+    const origGetPages = window.viewer.getPages;
+    const gates = [];
+    const calls = [];
+    window.viewer.getPages = (archivePath, requests) => {
+      calls.push(requests.map((r) => r.index));
+      return new Promise((resolve) => {
+        gates.push(() => resolve(requests.map((r) => ({
+          index: r.index,
+          url: `asset://cache/p${r.index}-${r.maxDim || 'orig'}.jpg`,
+        }))));
+      });
+    };
+    try {
+      const variant = pages.displayVariant(1000);
+      const prefetch = pages.ensurePages([40, 41], false, variant);
+      let urgentSettled = false;
+      const urgent = pages.ensurePages([40], true, variant)
+        .then((v) => { urgentSettled = true; return v; });
+      await tick();
+      assert.strictEqual(urgentSettled, false,
+        'urgent ensure waits for in-flight prefetch');
+      gates.shift()();
+      assert.strictEqual(await prefetch, true);
+      assert.strictEqual(await urgent, true,
+        'waited-on work reports true for re-render');
+      assert.ok(pages.pageBestUrl(bookPages[40]), 'frontier page landed');
+      assert.strictEqual(
+        await pages.ensurePages([40], true, variant), false,
+        'satisfied page: nothing to wait for');
+      // Queued prefetch promotion: the visible page jumps the queue.
+      const active = pages.ensurePages([50], false, variant);
+      const queuedA = pages.ensurePages([51], false, variant);
+      const queuedB = pages.ensurePages([52], false, variant);
+      const urgentB = pages.ensurePages([52], true, variant);
+      await tick();
+      gates.shift()(); // release [50]
+      await active;
+      await tick();
+      assert.deepStrictEqual(calls.at(-1), [52],
+        'promoted visible page extracted next');
+      gates.shift()(); // release [52]
+      await tick();
+      gates.shift()(); // release [51]
+      assert.strictEqual(await queuedA, true);
+      assert.strictEqual(await queuedB, true);
+      assert.strictEqual(await urgentB, true);
+    } finally {
+      window.viewer.getPages = origGetPages;
+    }
+    console.log('frontend.test.js: page frontier wait checks passed');
+  }
+
   // Scroll pooling: only near-viewport pages keep src; far jump
   // releases the old region.
   state.reader.mode = 'webtoon';
@@ -2334,8 +2392,9 @@ console.log('frontend.test.js: v1.6.0 backend index tests passed');
   assert.ok(deleteJs.includes('outerAfterDelete'), 'chapter delete outer next');
   assert.ok(deleteJs.includes("kind: 'photo', path: page.source"),
     'photo delete from source');
-  assert.ok(deleteJs.includes('danger && !result ? cancelBtn'),
-    'danger defaults to cancel');
+  assert.ok(deleteJs.includes('danger && !result && !focusConfirm ? cancelBtn : confirmBtn')
+    && deleteJs.includes('focusConfirm: true'),
+    'delete confirm focused for Enter; other danger defaults to cancel');
   // RAW badge extension-gated.
   assert.ok(cullingJs.includes('isRawSource(page.source)')
     || noticeJs.includes('isRawSource'), 'raw badge gated');
@@ -2534,9 +2593,9 @@ console.log('frontend.test.js: v1.6.0 backend index tests passed');
 {
   const pagesJs = readText(path.join(root, 'src/js/pages.js'), 'utf8');
   const webtoonJs = readText(path.join(root, 'src/js/webtoon.js'), 'utf8');
-  assert.ok(pagesJs.includes('Promise.resolve(false)')
-    && pagesJs.includes('Promise.all(waits).then(() => true)'),
-    'ensurePages reports whether work was queued');
+  assert.ok(pagesJs.includes('coveringTask')
+    && pagesJs.includes('waits.push(covering.promise)'),
+    'ensurePages waits for already-queued work (frontier freeze)');
   // Slow-media page loading: urgent batches never absorb
   // prefetch, watchdog scales with declared bytes.
   assert.ok(pagesJs.includes('batch[0].urgent && !next.urgent'),

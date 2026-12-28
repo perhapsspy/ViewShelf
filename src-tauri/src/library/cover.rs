@@ -65,18 +65,30 @@ pub(crate) fn folder_metadata(dir: &Path) -> Option<Metadata> {
     found
 }
 
-/// Extract only the first image of an archive for use as a cover.
-/// Listing + one entry; never touches the rest of the archive.
-/// Archives whose pages live in a nested archive materialize the
-/// first nested chapter (size-capped) and take its cover.
+/// Extract one image of an archive for use as a cover (the first
+/// by default; later candidates are the fallback when the first
+/// page cannot produce a thumbnail). Listing + one entry; never
+/// touches the rest of the archive. Archives whose pages live in
+/// a nested archive materialize the first nested chapter
+/// (size-capped) and take its cover.
 pub(crate) fn archive_cover(
     archive: &Path,
     cache_root: &Path,
     cancelled: &dyn Fn() -> bool,
     entry_prefix: Option<&str>,
 ) -> Option<PathBuf> {
+    archive_cover_candidate(archive, cache_root, cancelled, entry_prefix, 0)
+}
+
+pub(crate) fn archive_cover_candidate(
+    archive: &Path,
+    cache_root: &Path,
+    cancelled: &dyn Fn() -> bool,
+    entry_prefix: Option<&str>,
+    candidate: usize,
+) -> Option<PathBuf> {
     let _permit = cover_semaphore().acquire_cancellable(cancelled)?;
-    archive_cover_inner(archive, cache_root, cancelled, entry_prefix, 0)
+    archive_cover_inner(archive, cache_root, cancelled, entry_prefix, 0, candidate)
 }
 
 pub(crate) fn archive_cover_inner(
@@ -85,27 +97,31 @@ pub(crate) fn archive_cover_inner(
     cancelled: &dyn Fn() -> bool,
     entry_prefix: Option<&str>,
     depth: usize,
+    candidate: usize,
 ) -> Option<PathBuf> {
     let archive = first_part_path(archive);
-    let key = format!(
+    let base_key = format!(
         "{}-{}",
         cache_key(&archive),
         fnv1a_hex(entry_prefix.unwrap_or(""))
     );
+    let key = if candidate == 0 {
+        base_key
+    } else {
+        format!("{base_key}-c{candidate}")
+    };
     let lock = key_lock(&format!("cover:{key}"));
     let _guard = lock.lock_cancellable(cancelled)?;
     let dest = cache_root.join("covers").join(&key);
-    if let Some(first) = collect_images(&dest, true).into_iter().next() {
-        return Some(first.path);
-    }
     let contents = list_contents(&archive, cancelled).ok()?;
     let images = contents.images();
     let first = images
         .iter()
-        .find(|e| entry_prefix.map(|p| entry_norm(&e.name).starts_with(p)).unwrap_or(true));
+        .filter(|e| entry_prefix.map(|p| entry_norm(&e.name).starts_with(p)).unwrap_or(true))
+        .nth(candidate);
     let Some(first) = first else {
         // No direct pages: the cover lives in the first nested archive.
-        if entry_prefix.is_some() || depth >= MAX_NESTED_DEPTH {
+        if candidate > 0 || entry_prefix.is_some() || depth >= MAX_NESTED_DEPTH {
             return None;
         }
         let nested = contents.nested_archives().into_iter().next()?;
@@ -121,14 +137,29 @@ pub(crate) fn archive_cover_inner(
             MAX_NESTED_COVER_BYTES,
         )
         .ok()?;
-        return archive_cover_inner(&inner, cache_root, cancelled, None, depth + 1);
+        return archive_cover_inner(&inner, cache_root, cancelled, None, depth + 1, 0);
     };
     if first.size > MAX_SINGLE_PAGE_BYTES {
         return None;
     }
+    // Reuse an earlier extraction only when it is byte-complete:
+    // a cover extraction cancelled mid-write (book opened, library
+    // left) used to leave a truncated file here that every later
+    // visit — thumbnail regeneration included — reused unverified,
+    // so the cell stayed blank forever. Truncated WebP was the
+    // visible case: valid RIFF magic, undecodable frame.
+    if let Some(existing) = collect_images(&dest, true).into_iter().next() {
+        if contained_file(&dest, &existing.path)
+            && fs::metadata(fs_path(&existing.path))
+                .map(|m| m.len() == first.size)
+                .unwrap_or(false)
+        {
+            return Some(existing.path);
+        }
+    }
     let _ = fs::remove_dir_all(&dest);
     fs::create_dir_all(&dest).ok()?;
-    extract_entries(
+    if extract_entries(
         &archive,
         &dest,
         std::slice::from_ref(&first.name),
@@ -137,11 +168,25 @@ pub(crate) fn archive_cover_inner(
         cancelled,
         true,
     )
-    .ok()?;
+    .is_err()
+    {
+        // Never leave a partial extraction behind to be reused.
+        let _ = fs::remove_dir_all(&dest);
+        return None;
+    }
     let extracted = collect_images(&dest, true)
         .into_iter()
-        .find(|i| contained_file(&dest, &i.path))?
-        .path;
+        .find(|i| {
+            contained_file(&dest, &i.path)
+                && fs::metadata(fs_path(&i.path))
+                    .map(|m| m.len() == first.size)
+                    .unwrap_or(false)
+        })
+        .map(|i| i.path);
+    let Some(extracted) = extracted else {
+        let _ = fs::remove_dir_all(&dest);
+        return None;
+    };
     // Neutral cache name: the entry filename does not need to persist
     // on disk (privacy-first).
     let neutral = dest.join(format!("cover{}", ext_of(&first.name)));
@@ -210,12 +255,48 @@ pub(crate) fn sniff_displayable_mime(bytes: &[u8]) -> Option<&'static str> {
     }
 }
 
+/// Container-completeness check: magic bytes alone accepted a
+/// truncated extraction (valid RIFF header, half a VP8 frame) as
+/// a "full" thumbnail row, and the blank cell then survived every
+/// regeneration. Each format's own end marker / declared size
+/// must agree with the actual length. Trailing zero padding is
+/// tolerated (some encoders pad); anything else after the end
+/// marker is not.
+pub(crate) fn complete_image_bytes(bytes: &[u8]) -> bool {
+    let Some(mime) = sniff_displayable_mime(bytes) else {
+        return false;
+    };
+    let trimmed = match bytes.iter().rposition(|b| *b != 0) {
+        Some(at) => &bytes[..=at],
+        None => return false,
+    };
+    match mime {
+        "image/jpeg" => trimmed.ends_with(&[0xFF, 0xD9]),
+        "image/png" => trimmed.ends_with(b"IEND\xaeB`\x82"),
+        "image/webp" => {
+            let declared =
+                u32::from_le_bytes(bytes[4..8].try_into().unwrap()) as usize + 8;
+            declared <= bytes.len()
+        }
+        "image/gif" => trimmed.ends_with(&[0x3B]),
+        "image/bmp" => {
+            let declared =
+                u32::from_le_bytes(bytes[2..6].try_into().unwrap()) as usize;
+            declared == 0 || declared <= bytes.len()
+        }
+        // AVIF box walking is not worth it here; the decoder /
+        // webview verdict stands.
+        _ => true,
+    }
+}
+
 /// A cached thumbnail row is reusable only when its bytes are a
-/// displayable image. Rows written by older builds (empty file,
-/// JXL/TIFF original under a jpeg MIME guess) fail this and are
-/// deleted + regenerated instead of blanking the cell forever.
+/// complete displayable image. Rows written by older builds
+/// (empty file, JXL/TIFF original under a jpeg MIME guess,
+/// truncated extraction) fail this and are deleted +
+/// regenerated instead of blanking the cell forever.
 pub(crate) fn valid_thumb_bytes(bytes: &[u8]) -> bool {
-    sniff_displayable_mime(bytes).is_some()
+    complete_image_bytes(bytes)
 }
 
 /// data: URL for thumbnail bytes, MIME sniffed from magic bytes so
@@ -327,6 +408,43 @@ pub(crate) fn cover_thumb_keys(item: &Item) -> Vec<String> {
 pub(crate) fn delete_cover_thumb_keys(keys: &[String]) {
     for key in keys {
         crate::db::delete_thumb(key);
+    }
+}
+
+/// Drop an item's extracted cover files (all candidate slots)
+/// alongside its DB rows on manual regeneration. DB-only deletion
+/// left a truncated extraction in cache/covers/ that regeneration
+/// then reused, so "썸네일 다시 만들기" could never heal it.
+pub(crate) fn delete_extracted_cover_dirs(item: &Item, cache_root: &Path) {
+    let covers = cache_root.join("covers");
+    match item.kind.as_str() {
+        "archive" | "archive-chapter" => {
+            let base = format!(
+                "{}-{}",
+                cache_key(&first_part_path(Path::new(&item.path))),
+                fnv1a_hex(item.entry_prefix.as_deref().unwrap_or(""))
+            );
+            let _ = fs::remove_dir_all(covers.join(&base));
+            for candidate in 1..4 {
+                let _ = fs::remove_dir_all(covers.join(format!("{base}-c{candidate}")));
+            }
+        }
+        "text" => {
+            let _ = fs::remove_dir_all(
+                covers.join(format!("text-{}", cache_key(Path::new(&item.path)))),
+            );
+        }
+        "pdf" => {
+            let _ = fs::remove_dir_all(
+                covers.join(format!("pdf-{}", cache_key(Path::new(&item.path)))),
+            );
+        }
+        "video" => {
+            let _ = fs::remove_dir_all(
+                covers.join(format!("video-{}", cache_key(Path::new(&item.path)))),
+            );
+        }
+        _ => {}
     }
 }
 
@@ -574,15 +692,33 @@ pub(crate) fn cover_original(
     cache_root: &Path,
     depth: usize,
     cancelled: &dyn Fn() -> bool,
+    candidate: usize,
 ) -> Option<String> {
+    // Only archive-backed kinds have a next-page candidate; every
+    // other kind has exactly one cover source.
+    if candidate > 0
+        && !matches!(
+            item.kind.as_str(),
+            "archive" | "archive-chapter" | "nested-archive" | "container"
+        )
+    {
+        return None;
+    }
     match item.kind.as_str() {
-        "archive" => archive_cover(Path::new(&item.path), cache_root, cancelled, None)
-            .map(|p| p.to_string_lossy().into_owned()),
-        "archive-chapter" => archive_cover(
+        "archive" => archive_cover_candidate(
+            Path::new(&item.path),
+            cache_root,
+            cancelled,
+            None,
+            candidate,
+        )
+        .map(|p| p.to_string_lossy().into_owned()),
+        "archive-chapter" => archive_cover_candidate(
             Path::new(&item.path),
             cache_root,
             cancelled,
             item.entry_prefix.as_deref(),
+            candidate,
         )
         .map(|p| p.to_string_lossy().into_owned()),
         "nested-archive" => {
@@ -600,7 +736,7 @@ pub(crate) fn cover_original(
                 MAX_NESTED_COVER_BYTES,
             )
             .ok()?;
-            archive_cover_inner(&inner, cache_root, cancelled, None, chain.len())
+            archive_cover_inner(&inner, cache_root, cancelled, None, chain.len(), candidate)
                 .map(|p| p.to_string_lossy().into_owned())
         }
         "text" if item.nested_entry.is_none()
@@ -727,7 +863,7 @@ pub(crate) fn cover_original(
                 if cancelled() {
                     return None;
                 }
-                if let Some(url) = cover_original(&child, cache_root, depth + 1, cancelled) {
+                if let Some(url) = cover_original(&child, cache_root, depth + 1, cancelled, candidate) {
                     return Some(url);
                 }
             }
@@ -807,79 +943,94 @@ pub fn cover_for_stage(
     }
     // No automatic password attempts for covers: at most the
     // proven per-archive password is tried (see password.rs).
-    let Some(original) =
-        without_auto_passwords(|| cover_original(item, cache_root, depth, cancelled))
-    else {
-        if !cancelled() {
-            // Extraction/listing found no cover image. Item kind +
-            // whitelisted extension only; deduped per signature.
-            log_thumb_failure(
-                Path::new(&item.path),
-                "original",
-                "no_cover",
-                "unknown",
-                0,
-                0,
-                "none",
-            );
+    // Candidate pages: the first page normally; when it cannot
+    // produce a thumbnail at all (corrupt, over the pixel ceiling
+    // and too large to serve as-is, undecodable variant), the next
+    // pages get a bounded chance instead of a permanently blank
+    // cell that regeneration could never fix.
+    for candidate in 0..4 {
+        if cancelled() {
+            return None;
         }
-        return None;
-    };
-    if cancelled() {
-        return None;
-    }
-    let original_path = Path::new(&original);
-    if db_ready && stage != "full" {
-        match make_cover_thumbs(original_path) {
-            Some(CoverThumbs::Both { preview, full }) => {
-                put_cover_thumb(original_path, &full_keys[0], &full);
-                put_cover_thumb(original_path, &preview_keys[0], &preview);
-                remove_extracted_cover(original_path, cache_root);
-                return Some((thumb_data_url(&preview), "preview"));
+        let Some(original) = without_auto_passwords(|| {
+            cover_original(item, cache_root, depth, cancelled, candidate)
+        }) else {
+            if candidate == 0 && !cancelled() {
+                // Extraction/listing found no cover image. Item
+                // kind + whitelisted extension only; deduped.
+                log_thumb_failure(
+                    Path::new(&item.path),
+                    "original",
+                    "no_cover",
+                    "unknown",
+                    0,
+                    0,
+                    "none",
+                );
             }
-            Some(CoverThumbs::Original(bytes)) => {
-                // Undecodable but displayable: store once as full
-                // and say so, so no upgrade round-trip happens.
-                put_cover_thumb(original_path, &full_keys[0], &bytes);
-                for old in &preview_keys {
-                    crate::db::delete_thumb(old);
-                }
-                remove_extracted_cover(original_path, cache_root);
-                return Some((thumb_data_url(&bytes), "full"));
-            }
-            None => {}
-        }
-    } else {
-        let (max_w, max_h, key, quality) = if stage == "full" {
-            (COVER_THUMB_W, COVER_THUMB_H, full_keys[0].clone(), "full")
-        } else {
-            (COVER_PREVIEW_W, COVER_PREVIEW_H, preview_keys[0].clone(), "preview")
+            return None;
         };
-        if let Some(thumb) = thumbnail_bytes_detailed(original_path, max_w, max_h) {
-            let is_original = matches!(thumb, ThumbBytes::Original(_));
-            let bytes = thumb.into_bytes();
-            if db_ready {
-                // Original bytes live under the full key even when
-                // found at preview stage (no duplicate rows).
-                let store_key = if is_original { &full_keys[0] } else { &key };
-                put_cover_thumb(original_path, store_key, &bytes);
-                if stage == "full" || is_original {
+        if cancelled() {
+            return None;
+        }
+        let original_path = Path::new(&original);
+        if db_ready && stage != "full" {
+            match make_cover_thumbs(original_path) {
+                Some(CoverThumbs::Both { preview, full }) => {
+                    put_cover_thumb(original_path, &full_keys[0], &full);
+                    put_cover_thumb(original_path, &preview_keys[0], &preview);
+                    remove_extracted_cover(original_path, cache_root);
+                    return Some((thumb_data_url(&preview), "preview"));
+                }
+                Some(CoverThumbs::Original(bytes)) => {
+                    // Undecodable but displayable: store once as
+                    // full and say so, so no upgrade round-trip
+                    // happens.
+                    put_cover_thumb(original_path, &full_keys[0], &bytes);
                     for old in &preview_keys {
                         crate::db::delete_thumb(old);
                     }
                     remove_extracted_cover(original_path, cache_root);
+                    return Some((thumb_data_url(&bytes), "full"));
                 }
+                None => {}
             }
-            let quality = if is_original { "full" } else { quality };
-            return Some((thumb_data_url(&bytes), quality));
+        } else {
+            let (max_w, max_h, key, quality) = if stage == "full" {
+                (COVER_THUMB_W, COVER_THUMB_H, full_keys[0].clone(), "full")
+            } else {
+                (COVER_PREVIEW_W, COVER_PREVIEW_H, preview_keys[0].clone(), "preview")
+            };
+            if let Some(thumb) = thumbnail_bytes_detailed(original_path, max_w, max_h) {
+                let is_original = matches!(thumb, ThumbBytes::Original(_));
+                let bytes = thumb.into_bytes();
+                if db_ready {
+                    // Original bytes live under the full key even
+                    // when found at preview stage (no duplicates).
+                    let store_key = if is_original { &full_keys[0] } else { &key };
+                    put_cover_thumb(original_path, store_key, &bytes);
+                    if stage == "full" || is_original {
+                        for old in &preview_keys {
+                            crate::db::delete_thumb(old);
+                        }
+                        remove_extracted_cover(original_path, cache_root);
+                    }
+                }
+                let quality = if is_original { "full" } else { quality };
+                return Some((thumb_data_url(&bytes), quality));
+            }
         }
+        // Nothing storable (undecodable and >4MB, or DB
+        // unavailable and generation failed): serve the original
+        // itself as a data: URL when displayable, called full so
+        // the frontend does not loop. Beyond the data-URL cap,
+        // fall through to the next candidate page.
+        if let Some(url) = original_data_url(original_path) {
+            return Some((url, "full"));
+        }
+        remove_extracted_cover(original_path, cache_root);
     }
-    // Nothing storable (undecodable and >4MB, or DB unavailable and
-    // generation failed): serve the original itself as a data: URL
-    // when displayable, called full so the frontend does not loop.
-    // Beyond the data-URL cap, None — the failure is already logged
-    // and a later visit retries instead of caching a broken path.
-    original_data_url(original_path).map(|url| (url, "full"))
+    None
 }
 
 /// Page thumbnail for the thumbnail drawer, DB-cached like covers.

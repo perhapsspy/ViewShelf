@@ -39,12 +39,26 @@ function cacheCover(item, url, quality) {
   }
   coverUrlCache.set(item.id, { url, quality });
 }
+/* Items whose cover URL already failed to decode once this
+   session and were auto-regenerated. A poisoned cache row
+   (truncated bytes stored as "full") rendered as a blank cell
+   forever because nothing listened for the img error; one
+   regeneration heals it, and the set keeps a genuinely
+   undecodable cover from looping. */
+const coverHealAttempted = new Set();
 export function applyCoverUrl(el, url) {
   const cover = el.querySelector('.cover');
   if (!cover) return;
   const img = document.createElement('img');
   img.alt = '';
   img.decoding = 'async';
+  img.addEventListener('error', () => {
+    const item = el._item;
+    if (!item || coverHealAttempted.has(item.id)) return;
+    if (coverHealAttempted.size > 500) coverHealAttempted.clear();
+    coverHealAttempted.add(item.id);
+    refreshItemCover(item);
+  }, { once: true });
   img.src = url;
   // Keep the resume progress bar and folder badge (library-cell)
   // over the cover image.

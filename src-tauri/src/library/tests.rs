@@ -567,7 +567,8 @@ fn cover_progressive_preview_then_full_and_720_reuse() {
     // regenerated just because the target size dropped to 480.
     crate::db::delete_thumb(&format!("{stem}:480"));
     let mut legacy720 = vec![0xFFu8, 0xD8, 0xFF, 0xE0];
-    legacy720.resize(64, 9);
+    legacy720.resize(62, 9);
+    legacy720.extend_from_slice(&[0xFF, 0xD9]);
     crate::db::put_thumb(&format!("{stem}:720"), "cover", &legacy720);
     let (_, quality) =
         cover_for_stage(&item, &cache, 0, &|| false, "preview").unwrap();
@@ -634,6 +635,111 @@ fn webp_thumbnail_variants() {
     assert!(thumbnail_bytes_for(&huge, 480, 640).is_none());
     let url = original_data_url(&huge).expect("data url fallback");
     assert!(url.starts_with("data:image/webp;base64,"));
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn truncated_cover_bytes_are_not_valid_thumbs() {
+    // A cancelled cover extraction left truncated WebP bytes that
+    // magic-only validation stored as a "full" thumbnail; the
+    // blank cell survived regeneration. Container completeness
+    // (RIFF declared size, JPEG EOI, PNG IEND) now rejects them.
+    let dir = downscale_test_dir("truncated-thumb");
+    let webp = dir.join("page.webp");
+    image::RgbaImage::from_pixel(800, 1200, image::Rgba([200, 100, 50, 128]))
+        .save(&webp)
+        .unwrap();
+    let bytes = fs::read(&webp).unwrap();
+    assert!(valid_thumb_bytes(&bytes), "complete webp");
+    let truncated = &bytes[..bytes.len() / 2];
+    assert!(!valid_thumb_bytes(truncated), "truncated webp rejected");
+    let truncated_path = dir.join("truncated.webp");
+    fs::write(&truncated_path, truncated).unwrap();
+    assert!(thumbnail_bytes_for(&truncated_path, 480, 640).is_none(),
+        "truncated original is not stored as a thumbnail");
+    assert!(original_data_url(&truncated_path).is_none());
+    let mut jpeg = vec![0xFFu8, 0xD8, 0xFF, 0xE0];
+    jpeg.resize(64, 9);
+    assert!(!valid_thumb_bytes(&jpeg), "jpeg without EOI rejected");
+    jpeg.extend_from_slice(&[0xFF, 0xD9]);
+    assert!(valid_thumb_bytes(&jpeg), "jpeg with EOI accepted");
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn poisoned_partial_cover_extraction_is_reextracted() {
+    // Seed the exact failure: cache/covers/<key>/cover.webp holds
+    // half of the first entry (cancelled extraction). The next
+    // cover request must re-extract instead of reusing it, and a
+    // first page that cannot thumbnail falls back to page two.
+    let dir = downscale_test_dir("poisoned-cover");
+    let page = dir.join("001.webp");
+    image::RgbaImage::from_pixel(800, 1200, image::Rgba([30, 120, 200, 255]))
+        .save(&page)
+        .unwrap();
+    let webp_bytes = fs::read(&page).unwrap();
+    let archive = dir.join("book.zip");
+    fs::write(
+        &archive,
+        stored_zip(&[("001.webp", &webp_bytes), ("002.webp", &webp_bytes)]),
+    )
+    .unwrap();
+    crate::db::shutdown_for_test();
+    crate::db::init(&dir.join("viewshelf.db"));
+    crate::db::set_policy(crate::db::ThumbPolicy::default());
+    let mut item = test_item("웹피책", "웹피책.zip");
+    item.path = archive.to_string_lossy().into_owned();
+    item.id = item.path.clone();
+    let cache = dir.join("cache");
+    // Poison the extracted-cover cache with a truncated file.
+    let key = format!("{}-{}", cache_key(&archive), fnv1a_hex(""));
+    let dest = cache.join("covers").join(&key);
+    fs::create_dir_all(&dest).unwrap();
+    fs::write(dest.join("cover.webp"), &webp_bytes[..webp_bytes.len() / 2]).unwrap();
+    let (url, _quality) =
+        cover_for_stage(&item, &cache, 0, &|| false, "preview")
+            .expect("cover regenerated from re-extraction");
+    assert!(url.starts_with("data:image/jpeg;base64,"), "real thumbnail");
+    // Regeneration also drops the extracted dirs, not just DB rows.
+    let dest2 = cache.join("covers").join(&key);
+    fs::create_dir_all(&dest2).unwrap();
+    fs::write(dest2.join("cover.webp"), b"partial").unwrap();
+    delete_extracted_cover_dirs(&item, &cache);
+    assert!(!dest2.exists(), "extracted cover dir removed on refresh");
+    crate::db::shutdown_for_test();
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn cover_falls_back_to_next_page() {
+    // First page undecodable and too large to serve as-is; the
+    // second page becomes the cover instead of a blank cell.
+    let dir = downscale_test_dir("cover-next-page");
+    let mut garbage = b"RIFF\x00\x00\x00\x00WEBPVP8 ".to_vec();
+    garbage.resize(17 * 1024 * 1024, 0);
+    let page = dir.join("002.jpg");
+    image::RgbImage::from_pixel(800, 1200, image::Rgb([200, 30, 30]))
+        .save(&page)
+        .unwrap();
+    let jpeg_bytes = fs::read(&page).unwrap();
+    let archive = dir.join("book.zip");
+    fs::write(
+        &archive,
+        stored_zip(&[("001.webp", &garbage), ("002.jpg", &jpeg_bytes)]),
+    )
+    .unwrap();
+    crate::db::shutdown_for_test();
+    crate::db::init(&dir.join("viewshelf.db"));
+    crate::db::set_policy(crate::db::ThumbPolicy::default());
+    let mut item = test_item("다음페이지", "다음페이지.zip");
+    item.path = archive.to_string_lossy().into_owned();
+    item.id = item.path.clone();
+    let cache = dir.join("cache");
+    let (url, _quality) =
+        cover_for_stage(&item, &cache, 0, &|| false, "preview")
+            .expect("second page cover");
+    assert!(url.starts_with("data:image/jpeg;base64,"));
+    crate::db::shutdown_for_test();
     let _ = fs::remove_dir_all(&dir);
 }
 

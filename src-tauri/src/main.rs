@@ -1678,14 +1678,18 @@ async fn get_cover(
 }
 
 /// Per-item thumbnail refresh (v2.9.1): drop only this item's
-/// cached cover rows; the frontend then re-queues its cover so
-/// it regenerates without wiping the whole thumbnail DB.
+/// cached cover rows AND its extracted cover files; the frontend
+/// then re-queues its cover so it regenerates without wiping the
+/// whole thumbnail DB. Rows-only deletion could not heal a
+/// truncated extraction left in the cover cache.
 #[tauri::command]
 async fn refresh_cover(item: Item) -> Value {
+    let cache = cache_root();
     let removed = tauri::async_runtime::spawn_blocking(move || {
         let keys = library::cover_thumb_keys(&item);
         let n = keys.len();
         library::delete_cover_thumb_keys(&keys);
+        library::delete_extracted_cover_dirs(&item, &cache);
         n
     })
     .await
@@ -1900,12 +1904,18 @@ async fn context_menu_status() -> bool {
         .unwrap_or(false)
 }
 
-/// One-click thumbnail wipe (DB rows + VACUUM). Settings stay.
+/// One-click thumbnail wipe (DB rows + VACUUM + extracted cover
+/// files). Settings stay.
 #[tauri::command]
 async fn clear_thumbs() -> Value {
-    let removed = tauri::async_runtime::spawn_blocking(db::clear_thumbs)
-        .await
-        .unwrap_or(0);
+    let cache = cache_root();
+    let removed = tauri::async_runtime::spawn_blocking(move || {
+        let removed = db::clear_thumbs();
+        let _ = std::fs::remove_dir_all(cache.join("covers"));
+        removed
+    })
+    .await
+    .unwrap_or(0);
     log_line(&format!("thumbs cleared count={removed}"));
     json!({ "ok": true, "removed": removed })
 }

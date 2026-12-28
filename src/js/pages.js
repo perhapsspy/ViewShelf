@@ -140,7 +140,7 @@ export function setPageLoading(on) {
 }
 export function cancelPageWork() {
   pageLoadGen += 1;
-  while (pageQueue.length) pageQueue.shift().resolve();
+  while (pageQueue.length) pageQueue.shift().resolve(false);
   if (pageActive) {
     pageActive.cancelled = true;
     window.viewer.cancelPages().catch(() => {});
@@ -148,15 +148,27 @@ export function cancelPageWork() {
   setPageLoading(false);
 }
 export function ensurePages(indices, urgent = false, variant = desiredVariant()) {
-  /* Resolves true only when work was queued. Callers that
-     re-run on completion (webtoon pool) must not loop on an
-     already-queued page: that was a microtask freeze (v2.9.1). */
+  /* Resolves true when extraction work was queued OR was already
+     in flight for these pages and has now settled; false only
+     when there was nothing to wait for (satisfied/failed) or the
+     work was dropped/cancelled. Returning immediately for an
+     already-queued page was the frontier freeze: the reader drew
+     its placeholder, the prefetch batch completed later, and
+     nobody re-rendered — "페이지 불러오는 중…" forever from the
+     page where reading caught up with prefetch (large PNG books
+     reach that frontier easily). Waiting for the real settle is
+     not the v2.9.1 microtask loop: re-runs happen once per
+     backend call, and by then the page is satisfied or failed. */
   if (!reader || !reader.streaming) return Promise.resolve(false);
-  const alreadyQueued = (i) => (pageActive && pageActive.book === reader
-      && pageActive.variant.rank >= variant.rank
-      && pageActive.indices.includes(i))
-    || pageQueue.some((task) => task.book === reader
-      && task.variant.rank >= variant.rank && task.indices.includes(i));
+  const coveringTask = (i) => {
+    if (pageActive && pageActive.book === reader
+        && pageActive.variant.rank >= variant.rank
+        && pageActive.indices.includes(i)) return pageActive;
+    return pageQueue.find((task) => task.book === reader
+      && task.variant.rank >= variant.rank && task.indices.includes(i)) || null;
+  };
+  const waits = [];
+  const waited = new Set();
   const missing = [...new Set(indices)]
     .filter((i) => {
       if (i < 0 || i >= reader.pages.length) return false;
@@ -164,10 +176,20 @@ export function ensurePages(indices, urgent = false, variant = desiredVariant())
       if (pageSatisfies(page, variant)) return false;
       if (page._variantFailed === variant.key) return false;
       if (page.failed && !pageBestUrl(page)) return false;
-      if (alreadyQueued(i)) return false;
+      const covering = coveringTask(i);
+      if (covering) {
+        // The visible page must not wait behind queued prefetch
+        // batches: promote its task so the pump takes it next.
+        if (urgent && covering !== pageActive) covering.urgent = true;
+        if (!waited.has(covering)) {
+          waited.add(covering);
+          waits.push(covering.promise);
+        }
+        return false;
+      }
       return true;
     });
-  if (!missing.length) return Promise.resolve(false);
+  if (!missing.length && !waits.length) return Promise.resolve(false);
   // The page on screen goes first within an urgent request
   // (webtoon load ranges arrive in index order, current page
   // somewhere in the middle).
@@ -178,7 +200,7 @@ export function ensurePages(indices, urgent = false, variant = desiredVariant())
   while (pageQueue.length >= 64) {
     const at = pageQueue.findIndex((task) => !task.urgent);
     if (at < 0) break;
-    pageQueue.splice(at, 1)[0].resolve();
+    pageQueue.splice(at, 1)[0].resolve(false);
   }
   // Chunk into bounded backend calls (count + declared bytes);
   // the caller's promise resolves when every chunk settles.
@@ -197,12 +219,15 @@ export function ensurePages(indices, urgent = false, variant = desiredVariant())
     chunkBytes += size;
   }
   if (chunk.length) chunks.push(chunk);
-  const waits = chunks.map((indices) => new Promise((resolve) => {
-    pageQueue.push({
-      indices, urgent, variant, resolve,
+  for (const chunkIndices of chunks) {
+    const task = {
+      indices: chunkIndices, urgent, variant,
       gen: pageLoadGen, book: reader,
-    });
-  }));
+    };
+    task.promise = new Promise((resolve) => { task.resolve = resolve; });
+    pageQueue.push(task);
+    waits.push(task.promise);
+  }
   if (urgent && pageActive && !pageActive.urgent
       && missing.some((i) => !pageActive.indices.includes(i)
         || pageActive.variant.rank < variant.rank)) {
@@ -211,14 +236,14 @@ export function ensurePages(indices, urgent = false, variant = desiredVariant())
     window.viewer.cancelPages().catch(() => {});
   }
   pumpPageQueue();
-  return Promise.all(waits).then(() => true);
+  return Promise.all(waits).then((settled) => settled.some(Boolean));
 }
 export async function pumpPageQueue() {
   if (pageActive) return;
   // Drop stale tasks (book changed / jump cancelled them).
   for (let i = pageQueue.length - 1; i >= 0; i -= 1) {
     if (pageQueue[i].gen !== pageLoadGen || pageQueue[i].book !== reader) {
-      pageQueue.splice(i, 1)[0].resolve();
+      pageQueue.splice(i, 1)[0].resolve(false);
     }
   }
   if (!pageQueue.length) { setPageLoading(false); return; }
@@ -232,7 +257,7 @@ export async function pumpPageQueue() {
   // the visible page must not wait for neighbour extraction +
   // downscale on slow media. Prefetch may absorb urgent work
   // queued behind it only when it is the same pages (already
-  // covered by alreadyQueued); in practice urgent preempts.
+  // covered by the covering-task wait); in practice urgent preempts.
   while (pageQueue.length && indices.length < MAX_PAGE_BATCH_PAGES) {
     const next = pageQueue[0];
     if (next.book !== batch[0].book) break;
@@ -251,12 +276,16 @@ export async function pumpPageQueue() {
         || page._variantFailed === batch[0].variant.key) indices.splice(i, 1);
   }
   if (!indices.length) {
-    for (const task of batch) task.resolve();
+    for (const task of batch) task.resolve(true);
     return pumpPageQueue();
   }
   const active = {
     indices, urgent: batch.some((t) => t.urgent), cancelled: false,
     book: batch[0].book, variant: batch[0].variant,
+    // Waiters who arrive mid-flight (reader catching up with
+    // prefetch) settle with the batch, not immediately.
+    promise: Promise.all(batch.map((t) => t.promise))
+      .then((settled) => settled.some(Boolean)),
   };
   pageActive = active;
   if (active.urgent || (reader && active.indices.includes(reader.page))) setPageLoading(true);
@@ -362,7 +391,7 @@ export async function pumpPageQueue() {
     }
   } finally {
     if (pageActive === active) pageActive = null;
-    for (const task of batch) task.resolve();
+    for (const task of batch) task.resolve(!active.cancelled);
     if (!pageQueue.some((t) => t.urgent)) setPageLoading(false);
     pumpPageQueue();
   }

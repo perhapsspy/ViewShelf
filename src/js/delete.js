@@ -125,7 +125,7 @@ let promptIsResult = false;
 /* Generic confirmation popup (also used for turning off
    보던 것/최근 폴더 saving); delete flow is the original caller. */
 export function showConfirmPrompt(opts) { return showDeletePrompt(opts); }
-function showDeletePrompt({ title, lines, confirmLabel, danger, result }) {
+function showDeletePrompt({ title, lines, confirmLabel, danger, result, focusConfirm }) {
   // Single popup slot: a second caller must not overwrite the
   // first caller's resolver (its promise would never settle).
   if (deletePromptOpen) return Promise.resolve(false);
@@ -151,9 +151,10 @@ function showDeletePrompt({ title, lines, confirmLabel, danger, result }) {
     cancelBtn.textContent = t('common.cancel');
     cancelBtn.classList.toggle('hidden', !!result);
     $('deleteOverlay').classList.remove('hidden');
-    // Danger confirmations default to Cancel: a stray Enter
-    // must not delete/replace.
-    (danger && !result ? cancelBtn : confirmBtn).focus();
+    // Danger confirmations default to Cancel so a stray Enter
+    // cannot replace/disable — except delete itself, where the
+    // user asked for Enter to confirm (focusConfirm).
+    (danger && !result && !focusConfirm ? cancelBtn : confirmBtn).focus();
   });
 }
 function hideDeletePrompt(value) {
@@ -534,6 +535,7 @@ async function requestDeleteInner(items, permanent, context) {
     lines: model.lines.map((line) => t(line.key, localizeParams(line.params))),
     confirmLabel: t(model.confirmKey),
     danger: model.danger,
+    focusConfirm: true,
   });
   if (!confirmed) return false;
   /* One approval covers everything the popup stated: items the

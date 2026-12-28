@@ -576,12 +576,55 @@ pub(crate) fn correct_served_ext(path: &Path) -> PathBuf {
         || (real == ".tif" && ext == ".tiff");
     if same { return path.to_path_buf(); }
     let corrected = path.with_extension(real.trim_start_matches('.'));
-    let fresh = fs::metadata(fs_path(&corrected))
-        .map(|m| m.len() > 0).unwrap_or(false);
-    if !fresh && fs::copy(fs_path(path), fs_path(&corrected)).is_err() {
-        return path.to_path_buf();
+    // Reuse only a byte-complete copy: a copy interrupted by a
+    // kill used to be served forever (len > 0 was the whole check)
+    // and the page never decoded. Copy via temp + rename so an
+    // interrupted copy never lands at the served path either.
+    let source_len = fs::metadata(fs_path(path)).map(|m| m.len()).unwrap_or(0);
+    let fresh = source_len > 0
+        && fs::metadata(fs_path(&corrected))
+            .map(|m| m.len() == source_len)
+            .unwrap_or(false);
+    if !fresh {
+        static CORRECT_SEQ: std::sync::atomic::AtomicU64 =
+            std::sync::atomic::AtomicU64::new(0);
+        let tmp = corrected.with_extension(format!(
+            "tmp{}-{}",
+            std::process::id(),
+            CORRECT_SEQ.fetch_add(1, std::sync::atomic::Ordering::SeqCst)
+        ));
+        let copied = fs::copy(fs_path(path), fs_path(&tmp))
+            .map(|n| n == source_len)
+            .unwrap_or(false)
+            && fs::rename(fs_path(&tmp), fs_path(&corrected)).is_ok();
+        if !copied {
+            let _ = fs::remove_file(fs_path(&tmp));
+            return path.to_path_buf();
+        }
     }
     corrected
+}
+
+/// Display copies are JPEGs we wrote via temp + rename, but a
+/// copy left by an older build (or a kill mid-rename on a network
+/// cache) can be truncated while its header still parses; the
+/// fresh check must not serve it forever. EOI tail = complete.
+pub(crate) fn jpeg_tail_complete(path: &Path) -> bool {
+    use std::io::{Read as _, Seek as _, SeekFrom};
+    let Ok(mut f) = fs::File::open(fs_path(path)) else {
+        return false;
+    };
+    let Ok(len) = f.metadata().map(|m| m.len()) else {
+        return false;
+    };
+    if len < 4 {
+        return false;
+    }
+    if f.seek(SeekFrom::Start(len - 2)).is_err() {
+        return false;
+    }
+    let mut tail = [0u8; 2];
+    f.read_exact(&mut tail).is_ok() && tail == [0xFF, 0xD9]
 }
 
 /// Serve `original`, or a cached display copy scaled to `max_dim`
@@ -614,7 +657,11 @@ pub(crate) fn maybe_downscale_to(
         // with an unsupported-format notice instead of serving
         // bytes the webview cannot show.
         let fresh = match (fs::metadata(fs_path(dest)), fs::metadata(fs_path(original))) {
-            (Ok(d), Ok(o)) => d.len() > 0 && d.modified().ok() >= o.modified().ok(),
+            (Ok(d), Ok(o)) => {
+                d.len() > 0
+                    && d.modified().ok() >= o.modified().ok()
+                    && jpeg_tail_complete(dest)
+            }
             _ => false,
         };
         if fresh {
@@ -673,6 +720,7 @@ pub(crate) fn maybe_downscale_to(
         (Ok(d), Ok(o)) => {
             d.len() > 0
                 && d.modified().ok() >= o.modified().ok()
+                && jpeg_tail_complete(dest)
                 && image::image_dimensions(fs_path(dest))
                     .map(|(w, h)| w.max(h) <= max_dim)
                     .unwrap_or(false)
