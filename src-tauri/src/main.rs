@@ -1170,15 +1170,6 @@ fn submit_password(pw: String) {
     }
 }
 
-#[tauri::command]
-fn set_session_passwords(list: Vec<String>) {
-    let list: Vec<String> = list.into_iter()
-        .filter(|p| !p.is_empty() && p.len() <= 1024)
-        .take(20)
-        .collect();
-    library::set_session_passwords(list);
-}
-
 fn extract_cancelled(gen: &Arc<AtomicU64>, mine: u64) -> Arc<dyn Fn() -> bool + Send + Sync> {
     let gen = gen.clone();
     Arc::new(move || gen.load(Ordering::SeqCst) != mine)
@@ -2446,7 +2437,6 @@ fn main() {
             open_video,
             set_filename_encoding,
             submit_password,
-            set_session_passwords,
             remember_password,
             forget_passwords,
             get_resume,

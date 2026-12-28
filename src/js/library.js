@@ -5,7 +5,7 @@ import { currentLocale, formatNumber, t } from './i18n.js'; import { cancelPageW
 export { kindLabel, parentOf, renderBreadcrumb } from './breadcrumb.js';
 import { renderResumeBar, resumeSlotForItem } from './resume.js'; import { recordRecentFolder, renderRecentFolders } from './recent.js';
 export { clearResumeSlot, loadResumeSlot, renderResumeBar, saveResumeNow, scheduleResumeSave } from './resume.js';
-import { $, bumpOpenGen, bumpScanGen, els, hooks, library, libraryNavStates, librarySelectedId, multiSelectedIds, pendingLibraryRestore, scanGen, selectionAnchorId, selectionMode, setLibrary, setLibrarySelectedId, setPendingLibraryRestore, setSelectionAnchorId, setView, settings, view } from './state.js';
+import { $, bumpOpenGen, bumpScanGen, els, hooks, library, libraryNavStates, librarySelectedId, multiSelectedIds, pendingLibraryRestore, scanGen, setLibrary, setLibrarySelectedId, setPendingLibraryRestore, setSelectionAnchorId, setView, settings, view } from './state.js';
 import { friendlyError, parseTagsEnabled, saveSettings, toast } from './util.js'; import { LIB_MAIN_PADDING, itemRowTop, libraryMetrics, virtualWindow } from './virtual.js';
 import { createLibItemEl } from './library-cell.js'; import { applyLibraryThumbSize, registerThumbSizeContext, setLibraryThumbSize } from './library-thumb-size.js';
 import { jumpToIndexGroup, registerIndexRailContext, updateIndexRail, updateRailActive } from './index-rail.js';
@@ -54,7 +54,6 @@ export function noteKnownPageCount(item, count) { // bounded FIFO
   if (!item || !item.id || !(count > 0)) return;
   if (knownPageCounts.size >= 2000 && !knownPageCounts.has(item.id)) knownPageCounts.delete(knownPageCounts.keys().next().value); knownPageCounts.set(item.id, count);
 }
-export function libraryDisplayedCount() { return libView.items.length; }
 /* Bar floats OVER the list (v2.7.5): in-flow over the near-black
    body its glass alpha read as opaque. Top padding reserves bar
    height + 26px; virtualization offsets use the same value, and
@@ -164,10 +163,6 @@ function firstVisibleIndex() {
   const rows = Math.ceil(libView.items.length / m.cols);
   const row = Math.min(rows - 1, Math.max(0, Math.floor(rel / m.rowPitch)));
   return Math.min(row * m.cols, libView.items.length - 1);
-}
-export function firstVisibleLibraryItemEl() {
-  const index = firstVisibleIndex();
-  return index >= 0 ? (libView.nodes.get(index) || null) : null;
 }
 function renderLibraryWindow() {
   if (!libView.metrics) libView.metrics = currentMetrics();

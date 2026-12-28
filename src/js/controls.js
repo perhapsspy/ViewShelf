@@ -4,7 +4,7 @@ import { clearAllBookOverrides, clearBookOverrideGroup, effectiveValue, setBookO
 import { clearSelection, closeContextMenu, deleteInProgress, deletePromptOpen, isContextMenuOpen, requestDeleteReaderItem, requestDeleteSelection, selectAllDisplayed, setSelectionIds } from './delete.js';
 import { duplicateMap, duplicatesOnlyOn, setDuplicatesOnly } from './library-sort.js';
 import { t } from './i18n.js';
-import { cancelPendingLibrarySearch, clearMultiSelection, flushPendingLibrarySearch, goStartScreen, libraryBasis, libraryOrder, libraryStateKey, openLibrary, parentOf, renderLibrary, setLibraryBasisOrder, setLibrarySearch, setLibraryThumbSize, toggleFolderMode } from './library.js';
+import { cancelPendingLibrarySearch, flushPendingLibrarySearch, goStartScreen, libraryBasis, libraryOrder, libraryStateKey, openLibrary, parentOf, renderLibrary, setLibraryBasisOrder, setLibrarySearch, setLibraryThumbSize, toggleFolderMode } from './library.js';
 import { isRootPath } from './breadcrumb.js';
 import { hideUi, showUi, toggleUi } from './menu.js';
 import { passwordPromptOpen } from './password.js';
@@ -16,7 +16,7 @@ import { applyZoom, hideMagnifier, setZoomLevel, showShortcutHints } from './sta
 import { $, els, hooks, isFullscreen, library, libraryNavStates, multiSelectedIds, reader, rotation, setPan, setRotation, setZoom, settings, view, zoom } from './state.js';
 import { buildThumbs, scrollThumbIntoView } from './thumbs.js';
 import { applyImageAdjust, reapplyTrim } from './trim.js';
-import { friendlyError, saveSettings, toast } from './util.js';
+import { saveSettings, toast } from './util.js';
 import { closeCompare, compareKey, isCompareOpen, openCompare, rateCurrentPhoto, rateSelectedPhotos, syncReaderPhotoUi } from './culling.js';
 // </imports>
 

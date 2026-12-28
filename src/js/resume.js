@@ -7,7 +7,7 @@
    name/exports for existing callers. */
 // <imports>
 import { formatNumber, t } from './i18n.js';
-import { $, els, hooks, library, progressSlots, reader, resumeSlot, setProgressSlots, setResumeSlot, settings, view } from './state.js';
+import { $, els, hooks, library, progressSlots, reader, resumeSlot, setProgressSlots, settings, view } from './state.js';
 import { parseTagsEnabled, saveSettings, toast } from './util.js';
 import { coverBackendGen } from './covers.js';
 // </imports>

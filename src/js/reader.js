@@ -1,6 +1,6 @@
 /* Reader: open/resolve, book mode render, page navigation, preload. */
 // <imports>
-import { bookKey, currentOverrides, effectiveValue, loadBookOverrides, syncBookSettingsMenu } from './book-settings.js';
+import { bookKey, currentOverrides, loadBookOverrides, syncBookSettingsMenu } from './book-settings.js';
 import { cancelAllCovers } from './covers.js';
 import { currentLocale, formatNumber, t } from './i18n.js';
 import { applyFolderView, captureLibraryState, libraryBasis, libraryOrder, noteKnownPageCount, openArchiveLibrary, openLibrary, renderLibrary, saveResumeNow, scheduleResumeSave } from './library.js';
@@ -16,7 +16,7 @@ import { cancelScrollAnim } from './scroll.js';
 import { applyZoom, hideMagnifier, resetWheelState } from './stage.js';
 import { $, bumpOpenGen, bumpScanGen, els, library, openGen, reader, setPan, setReaderState, setRotation, setView, setZoom, settings, view } from './state.js';
 import { applyTrim } from './trim.js';
-import { detectMode, friendlyError, hideLoading, logEvent, parseTagsEnabled, showLoading, toast, visiblePages } from './util.js';
+import { detectMode, friendlyError, hideLoading, logEvent, parseTagsEnabled, showLoading, toast, visiblePages, revealInExplorer } from './util.js';
 import { renderWebtoon, scrollWebtoonTo } from './webtoon.js';
 import { currentExif, loadMarksForPaths, maybeShowConvertNotice, showPluginNotice, syncReaderPhotoUi } from './culling.js';
 // </imports>
@@ -756,10 +756,7 @@ function ensureReaderContextMenu() {
 }
 export async function revealReaderItem() {
   if (!reader || !reader.item || !reader.item.path) return;
-  try {
-    const ok = await window.viewer.revealInExplorer(reader.item.path);
-    if (ok === false) toast(t('menu.revealFailed'));
-  } catch { toast(t('menu.revealFailed')); }
+  await revealInExplorer(reader.item.path);
 }
 function openReaderContextMenu(e) {
   if (!reader || !reader.item) return;

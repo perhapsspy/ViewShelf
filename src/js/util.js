@@ -79,6 +79,14 @@ export function toast(msg) {
     layoutOverlayStack();
   }, ms);
 }
+/* Reveal in Explorer with the shared failure toast (3 callers). */
+export async function revealInExplorer(path) {
+  try {
+    if (await window.viewer.revealInExplorer(path) === false) {
+      toast(t('menu.revealFailed'));
+    }
+  } catch { toast(t('menu.revealFailed')); }
+}
 /* Map any backend/OS error to a kind phrase in the app's tone.
    The Korean keyword matching below classifies backend error strings
    and stays as-is regardless of UI language.

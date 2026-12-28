@@ -30,10 +30,6 @@ const COVER_CONCURRENCY_SCANNING = 2;
    every re-entry would re-ask the backend and flash the icon. */
 const coverUrlCache = new Map();
 const COVER_CACHE_CAP = 1500;
-export function cachedCoverUrl(item) {
-  const hit = item && coverUrlCache.get(item.id);
-  return hit ? hit.url : null;
-}
 function cacheCover(item, url, quality) {
   if (!item || !url) return;
   const prev = coverUrlCache.get(item.id);

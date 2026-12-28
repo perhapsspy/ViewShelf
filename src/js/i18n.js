@@ -1311,7 +1311,6 @@ export function setLanguage(lang) {
   }
   return locale;
 }
-export function currentLanguageSetting() { return languageSetting; }
 export function currentLocale() { return locale; }
 export function localeTag() { return locale === 'en' ? 'en-US' : 'ko-KR'; }
 
@@ -1325,13 +1324,6 @@ export function t(key, params) {
 
 export function formatNumber(value, options) {
   return new Intl.NumberFormat(localeTag(), options).format(value);
-}
-export function formatDate(value, options) {
-  const d = value instanceof Date ? value : new Date(value);
-  if (Number.isNaN(d.getTime())) return '';
-  return new Intl.DateTimeFormat(localeTag(), options || {
-    year: 'numeric', month: 'short', day: 'numeric',
-  }).format(d);
 }
 
 /* Apply data-i18n (text), data-i18n-title, data-i18n-aria, and

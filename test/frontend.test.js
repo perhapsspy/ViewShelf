@@ -305,9 +305,9 @@ console.log('frontend.test.js: v1.6.0 static checks passed');
     assert.ok(ids.includes(id), `v2 element ${id}`);
   }
   assert.ok((html.match(/data-i18n/g) || []).length > 150, 'i18n attributes');
-  assert.ok(bridgeText.includes("invoke('plan_delete'"), 'plan_delete bridge');
-  assert.ok(bridgeText.includes("invoke('delete_items'"), 'delete_items bridge');
-  assert.ok(bridgeText.includes("invoke('reveal_in_explorer'"), 'reveal bridge');
+  assert.ok(bridgeText.includes("['plan_delete',"), 'plan_delete bridge');
+  assert.ok(bridgeText.includes("['delete_items',"), 'delete_items bridge');
+  assert.ok(bridgeText.includes("['reveal_in_explorer',"), 'reveal bridge');
   assert.ok(app.includes('turnDeltaForSide'), 'direction rule wired');
   assert.ok(app.includes('boundaryAction'), 'boundary arm wired');
   assert.ok(app.includes('requestDeleteSelection'), 'delete selection wired');
@@ -2159,7 +2159,7 @@ console.log('frontend.test.js: v1.6.0 backend index tests passed');
   assert.ok(html.includes('support-btn')
     && css.includes('.support-btn') && css.includes('#ffdd00'),
     'default-yellow support button');
-  assert.ok(bridgeSrc.includes("invoke('open_support_link')")
+  assert.ok(bridgeSrc.includes("['open_support_link']")
     && settingsSrc.includes('openSupportLink'),
     'support link opens via backend command');
   console.log('frontend.test.js: v2.7.7 support link checks passed');
@@ -2170,7 +2170,7 @@ console.log('frontend.test.js: v1.6.0 backend index tests passed');
   const bridgeSrc = readText(path.join(root, 'src/bridge.js'), 'utf8');
   for (const cmd of ['get_photo_marks', 'set_photo_mark', 'get_exif',
     'get_photo_image', 'plugin_status', 'download_plugin']) {
-    assert.ok(bridgeSrc.includes(`invoke('${cmd}'`), `bridge ${cmd}`);
+    assert.ok(bridgeSrc.includes(`['${cmd}'`), `bridge ${cmd}`);
   }
   assert.ok(html.includes('id="filterChips"'), 'filter chips row');
   assert.ok(html.includes('id="pluginNotice"'), 'plugin notice bar');
@@ -2580,7 +2580,7 @@ console.log('frontend.test.js: v1.6.0 backend index tests passed');
   assert.ok(controls.includes("openDialog('folder', t('dialog.openFolderTitle'))")
     && controls.includes("openDialog('file', t('dialog.openFileTitle'))"),
     'localized dialog titles passed');
-  assert.ok(bridge.includes("invoke('open_dialog', { kind, title })"),
+  assert.ok(bridge.includes("['open_dialog', 'kind title']"),
     'bridge forwards dialog title');
   assert.ok(mainRs.includes('dialog.set_title(title)'),
     'backend applies dialog title');
@@ -2618,7 +2618,7 @@ console.log('frontend.test.js: v1.6.0 backend index tests passed');
   assert.ok(lutSrc.includes("openDialog('lut'") && lutSrc.includes('readLutFile')
     && lutSrc.includes('lutUserFiles') && lutSrc.includes('lutRemoveBtn'),
   'user .cube load/list/remove wiring');
-  assert.ok(bridge.includes("invoke('read_lut_file', { path })"),
+  assert.ok(bridge.includes("['read_lut_file', 'path']"),
     'bridge forwards read_lut_file');
   assert.ok(mainRs.includes('fn read_lut_file_at')
     && mainRs.includes('LUT_FILE_MAX_BYTES')
@@ -2629,3 +2629,132 @@ console.log('frontend.test.js: v1.6.0 backend index tests passed');
     'settings apply syncs the LUT menu');
   console.log('frontend.test.js: LUT preview checks passed');
 }
+
+// IPC contract: bridge COMMANDS table vs Rust #[tauri::command]
+// signatures and the generate_handler! list. A rename on either
+// side must fail here, not at runtime on Windows.
+{
+  const bridge = readText(path.join(root, 'src/bridge.js'));
+  const table = new Map();
+  for (const m of bridge.matchAll(
+    /(\w+): \['([a-z_]+)'(?:, '([^']*)')?(?:, \w+)?\]/g)) {
+    const args = (m[3] || '').replace(/^@/, '').split(' ').filter(Boolean)
+      .map((tok) => tok.replace(/[!?]$/, ''));
+    assert.ok(!table.has(m[2]), `duplicate bridge command ${m[2]}`);
+    table.set(m[2], { method: m[1], args });
+  }
+  const camel = (s) => s.replace(/_(\w)/g, (_, c) => c.toUpperCase());
+  const rust = new Map();
+  const rsFiles = [];
+  (function walk(dir) {
+    for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+      if (e.isDirectory()) walk(path.join(dir, e.name));
+      else if (e.name.endsWith('.rs')) rsFiles.push(path.join(dir, e.name));
+    }
+  })(path.join(root, 'src-tauri/src'));
+  for (const file of rsFiles) {
+    const src = readText(file);
+    for (const m of src.matchAll(
+      /#\[tauri::command\]\s*(?:pub )?(?:async )?fn (\w+)\(([\s\S]*?)\)\s*(?:->|\{)/g)) {
+      // Split on top-level commas only: State<'_, AppState> has one.
+      const parts = []; let depth = 0; let cur = '';
+      for (const ch of m[2]) {
+        if (ch === '<') depth += 1;
+        if (ch === '>') depth -= 1;
+        if (ch === ',' && depth === 0) { parts.push(cur); cur = ''; }
+        else cur += ch;
+      }
+      parts.push(cur);
+      const params = parts.map((s) => s.trim()).filter(Boolean)
+        .filter((s) => !/:\s*(State|AppHandle|WebviewWindow)\b/.test(s))
+        .map((s) => camel(s.split(':')[0].trim()));
+      assert.ok(!rust.has(m[1]), `duplicate rust command ${m[1]}`);
+      rust.set(m[1], params);
+    }
+  }
+  assert.deepStrictEqual([...table.keys()].sort(), [...rust.keys()].sort(),
+    'bridge commands == rust commands');
+  for (const [cmd, params] of rust) {
+    assert.deepStrictEqual(table.get(cmd).args, params,
+      `bridge args for ${cmd}`);
+  }
+  const mainRs = readText(path.join(root, 'src-tauri/src/main.rs'));
+  const handler = mainRs.match(/generate_handler!\[([\s\S]*?)\]/)[1]
+    .split(',').map((s) => s.trim().split('::').pop()).filter(Boolean);
+  assert.deepStrictEqual(handler.sort(), [...rust.keys()].sort(),
+    'generate_handler == rust commands');
+  // Every window.viewer.<method> the modules call exists in the
+  // bridge, and every bridge method is actually called somewhere.
+  const specials = [...bridge.matchAll(/\b(on\w+|startWindowDrag|getPathForFile):/g)]
+    .map((m) => m[1]);
+  const provided = new Set([...[...table.values()].map((v) => v.method),
+    ...specials]);
+  const used = new Set([...app.matchAll(/window\.viewer\.(\w+)/g)]
+    .map((m) => m[1]));
+  for (const method of used) {
+    assert.ok(provided.has(method), `viewer.${method} provided by bridge`);
+  }
+  for (const method of provided) {
+    assert.ok(used.has(method), `viewer.${method} used by a module`);
+  }
+  console.log('frontend.test.js: IPC contract checks passed');
+}
+
+// Bridge runtime behavior with a fake Tauri: payload shaping,
+// coercions, result transforms, event wiring, frozen API surface.
+(async () => {
+  const vm = require('node:vm');
+  const calls = [];
+  const listeners = {};
+  const replies = {
+    get_pages: [{ index: 0, path: 'C:\\a.jpg' }, { index: 1, path: null, notice: 'x' }],
+    get_cover: { url: 'C:\\c.jpg', quality: 'preview' },
+    open_book: { pages: [{ path: 'C:\\p.jpg' }, { path: 'C:\\q.jpg', url: 'keep' }] },
+    log_event: Promise.reject(new Error('nope')),
+  };
+  const fakeWindow = {
+    __TAURI__: {
+      core: {
+        invoke: (cmd, payload) => {
+          calls.push([cmd, payload]);
+          return Promise.resolve(replies[cmd] ?? null);
+        },
+        convertFileSrc: (p) => `asset://${p}`,
+      },
+      event: { listen: (ch, cb) => { listeners[ch] = cb; } },
+      webviewWindow: { getCurrentWebviewWindow: () => ({ onDragDropEvent() {} }) },
+    },
+  };
+  vm.runInNewContext(readText(path.join(root, 'src/bridge.js')),
+    { window: fakeWindow, navigator: { language: 'ko' }, document: {} });
+  const v = fakeWindow.viewer;
+  // vm-realm objects fail deepStrictEqual prototype checks.
+  const eq = (actual, expected) => assert.deepStrictEqual(
+    JSON.parse(JSON.stringify(actual)), expected);
+  assert.ok(Object.isFrozen(v), 'viewer API frozen');
+  await v.planDelete([{ id: 1 }], 1);
+  eq(calls.at(-1),
+    ['plan_delete', { items: [{ id: 1 }], pairDelete: true }]);
+  await v.submitPassword('pw');
+  eq(calls.at(-1), ['submit_password', { pw: 'pw' }]);
+  const pages = await v.getPages('a.zip', [{ index: 0 }]);
+  assert.deepStrictEqual(calls.at(-1)[1].nestedEntry, null);
+  eq(pages, [
+    { index: 0, url: 'asset://C:\\a.jpg', notice: null },
+    { index: 1, url: null, notice: 'x' }]);
+  await v.getPageThumb({ index: 3, extra: 'drop-me' });
+  eq(calls.at(-1), ['get_page_thumb', {
+    archivePath: null, nestedEntry: null, index: 3,
+    entry: null, size: null, filePath: null }]);
+  eq(await v.getCover({ id: 1 }, 2),
+    { url: 'asset://C:\\c.jpg', quality: 'preview' });
+  const book = await v.openBook({ id: 1 });
+  assert.strictEqual(book.pages[0].url, 'asset://C:\\p.jpg');
+  assert.strictEqual(book.pages[1].url, 'keep');
+  await v.logEvent('stage kind=other'); // rejection swallowed
+  let got = null;
+  v.onScanDone((payload) => { got = payload; });
+  listeners['scan-done']({ payload: { total: 5 } });
+  eq(got, { total: 5 });
+  console.log('frontend.test.js: bridge runtime checks passed');
+})().catch((err) => { console.error(err); process.exit(1); });

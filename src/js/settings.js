@@ -2,15 +2,15 @@
 // <imports>
 import { effectiveValue, syncBookSettingsMenu } from './book-settings.js';
 import { applyI18n, formatNumber, setLanguage, t } from './i18n.js';
-import { applyLibraryThumbSize, clearResumeSlot, openLibrary, renderLibrary, renderResumeBar } from './library.js';
+import { applyLibraryThumbSize, clearResumeSlot, renderLibrary, renderResumeBar } from './library.js';
 import { showUi } from './menu.js';
-import { openReaderBook, renderReader, resolveAndShow } from './reader.js';
+import { renderReader } from './reader.js';
 import { renderShortcutTables } from './shortcuts.js';
 import { hideMagnifier } from './stage.js';
 import { clearRecentFolders, renderRecentFolders } from './recent.js';
 import { $, els, hooks, library, progressSlots, reader, settings, SETTING_DEFAULTS, view } from './state.js';
 import { applyImageAdjust, reapplyTrim } from './trim.js';
-import { friendlyError, saveSettings, toast } from './util.js';
+import { saveSettings, toast } from './util.js';
 import { downloadPlugin, refreshPluginStatus, syncReaderPhotoUi } from './culling.js';
 import { syncLutUi } from './lut.js';
 // </imports>

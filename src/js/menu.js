@@ -9,7 +9,7 @@ import { resumeSlotForItem } from './resume.js';
 import {
   $, els, isFullscreen, multiSelectedIds, setIsFullscreen, settings, view,
 } from './state.js';
-import { friendlyError, parseTagsEnabled, saveSettings, toast } from './util.js';
+import { friendlyError, parseTagsEnabled, saveSettings, toast, revealInExplorer } from './util.js';
 // </imports>
 
 let uiTimer = null;
@@ -157,12 +157,7 @@ function contextMenuButton(label, action) {
   });
   return btn;
 }
-async function revealItem(item) {
-  try {
-    const ok = await window.viewer.revealInExplorer(item.path);
-    if (ok === false) toast(t('menu.revealFailed'));
-  } catch { toast(t('menu.revealFailed')); }
-}
+const revealItem = (item) => revealInExplorer(item.path);
 export function augmentItemContextMenu(item, event, actions = {}) {
   const menu = $('itemContextMenu');
   if (!menu || !item) return;

@@ -14,10 +14,10 @@ import { rubberBandIndices } from './virtual.js';
 import { loadResumeSlot } from './resume.js';
 import {
   $, els, library, libraryNavStates, librarySelectedId, multiSelectedIds,
-  hooks, reader, resumeSlot, selectionAnchorId, selectionMode,
+  hooks, reader, selectionAnchorId, selectionMode,
   setSelectionAnchorId, setSelectionMode, settings, view,
 } from './state.js';
-import { hideLoading, logEvent, showLoading, toast } from './util.js';
+import { hideLoading, logEvent, showLoading, toast, revealInExplorer } from './util.js';
 import { cullMenuEntries, syncCullCompareBtn } from './culling.js';
 import { refreshItemCover } from './covers.js';
 // </imports>
@@ -239,12 +239,7 @@ export function openItemContextMenu(item, event) {
     },
     {
       label: t('menu.reveal'), disabled: !item.path,
-      action: async () => {
-        try {
-          const ok = await window.viewer.revealInExplorer(item.path);
-          if (ok === false) toast(t('menu.revealFailed'));
-        } catch { toast(t('menu.revealFailed')); }
-      },
+      action: () => revealInExplorer(item.path),
     },
   ];
   menu.replaceChildren();

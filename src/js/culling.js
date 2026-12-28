@@ -127,7 +127,6 @@ export function refreshMarkBadges() {
 
 /* ---------- filter chips ---------- */
 let cullFilter = 'all'; // all|pick|reject|unrated|rated3|rated4|rated5
-export function cullFilterValue() { return cullFilter; }
 /* Entering a list resets the filter (v2.8.5): a pick/reject
    filter from a photo folder must not hide every item of the
    next, non-photo list, where the chips are not even shown. */

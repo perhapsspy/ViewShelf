@@ -4,7 +4,7 @@
 // <imports>
 import { currentLocale, t } from './i18n.js';
 import {
-  clearMultiSelection, knownPageCount, libraryBasis, libraryOrder,
+  knownPageCount, libraryBasis, libraryOrder,
   markLibrarySelected, openLibraryItem, setLibraryBasisOrder,
   setLibrarySearch,
 } from './library.js';
@@ -14,7 +14,7 @@ import { isRawSource, itemMark, markBadgeText } from './culling.js';
 import { augmentItemContextMenu } from './menu.js';
 import { createResumeProgressEl, resumeProgressFor } from './resume.js';
 import {
-  els, hooks, librarySelectedId, multiSelectedIds, scanGen,
+  hooks, librarySelectedId, multiSelectedIds, scanGen,
   selectionMode, settings,
 } from './state.js';
 import { parseTagsEnabled } from './util.js';

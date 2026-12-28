@@ -18,8 +18,7 @@ import {
 import { invalidateDuplicateCache } from './library-sort.js';
 import { loadResumeSlot } from './resume.js';
 import {
-  $, els, hooks, library, librarySelectedId, multiSelectedIds, resumeSlot,
-  setLibrarySelectedId, view,
+  $, hooks, library, librarySelectedId, multiSelectedIds, setLibrarySelectedId, view,
 } from './state.js';
 import { toast } from './util.js';
 // </imports>
