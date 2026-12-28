@@ -72,18 +72,6 @@ Windows 빌드에는 Rust stable MSVC, VS Build Tools C++, WebView2, Python 3 �
 - LibRaw 202611 스냅샷 (RAW 플러그인), 니콘 HE/HE*와 ZR 지원 목적. LGPL-2.1, 별도 DLL. https://github.com/LibRaw/LibRaw
 - Tauri와 Rust 크레이트는 각 라이선스 적용. 전체 목록은 앱 정보 화면에 표시
 
-## Code signing policy (코드 서명 정책)
-
-Free code signing provided by SignPath.io, certificate by SignPath Foundation.
-
-서명 준비 중. 서명된 릴리즈 발행 전까지 다운로드는 미서명 상태. 서명 대상은 이 저장소 소스를 GitHub Actions로 빌드한 바이너리뿐.
-
-- Authors/committers: Kyoungup Jung ([@perhapsspy](https://github.com/perhapsspy))
-- Reviewers: Kyoungup Jung ([@perhapsspy](https://github.com/perhapsspy))
-- Approvers: Kyoungup Jung ([@perhapsspy](https://github.com/perhapsspy))
-
-개인정보 정책: 텔레메트리와 개인정보 전송 없음. 네트워크는 시작 시 업데이트 확인(끄기 가능)과 직접 클릭한 플러그인/업데이트 다운로드뿐.
-
 ## 변경 이력
 
 [CHANGELOG.md](CHANGELOG.md) 참고.
