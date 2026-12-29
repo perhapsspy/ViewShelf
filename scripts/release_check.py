@@ -69,6 +69,35 @@ for f in sorted((ROOT / "src/js").glob("*.js")) + [ROOT / "src/core.js",
         bad.append(f.name)
 check("JS syntax (node --check)", not bad, ",".join(bad))
 
+# 2b. Download TLS regression guard (v2.9.2-v2.9.6: ureq default
+# Rustls provider + native-tls-only build = every update/plugin
+# HTTPS request dead). The shipped app and the qa crate must use
+# the identical ureq TLS feature, the agent must pin NativeTls +
+# PlatformVerifier, the regression test must exist, and CI must
+# actually run it (a test nobody runs hid this for 5 releases).
+def ureq_features(toml_text):
+    m = re.search(r'^ureq\s*=.*$', toml_text, re.M)
+    if not m:
+        return None
+    f = re.search(r'features\s*=\s*\[([^\]]*)\]', m.group(0))
+    return sorted(re.findall(r'"([^"]+)"', f.group(1))) if f else []
+
+
+app_tls = ureq_features(cargo)
+qa_tls = ureq_features((ROOT / "qa/Cargo.toml").read_text())
+check("ureq TLS feature app == qa (native-tls, no rustls)",
+      app_tls == qa_tls == ["native-tls-no-default"],
+      f"app={app_tls} qa={qa_tls}")
+plugin_rs = (ROOT / "src-tauri/src/library/plugin.rs").read_text()
+check("download_agent pins NativeTls + PlatformVerifier",
+      "TlsProvider::NativeTls" in plugin_rs
+      and "RootCerts::PlatformVerifier" in plugin_rs)
+check("TLS regression test exists",
+      "fn download_agent_uses_native_tls" in plugin_rs)
+workflow = (ROOT / ".github/workflows/build.yml").read_text()
+check("CI runs qa cargo tests (TLS regression included)",
+      "cargo test --manifest-path qa/Cargo.toml" in workflow)
+
 # 3. Tests: exit code AND every expected log line present
 for test in ["test/core.test.js", "test/frontend.test.js"]:
     src = (ROOT / test).read_text()
