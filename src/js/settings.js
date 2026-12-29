@@ -240,6 +240,7 @@ export function applySettingsToUi(opts = {}) {
   setCheck('setCullWriteXmp', settings.cullWriteXmp !== false);
   setCheck('setCullPairDelete', settings.cullPairDelete !== false);
   setCheck('setAutoUpdateCheck', settings.autoUpdateCheck !== false);
+  setCheck('setHoldZoom', settings.holdZoom !== false);
   setCheck('setExifOverlay', settings.exifOverlay);
   setCheck('setHistogram', settings.histogram);
   $('setScrollPreset').value = settings.scrollPreset;
@@ -346,6 +347,7 @@ export const settingBindings = [
   ['setCullWriteXmp', 'cullWriteXmp', (_v, el) => el.checked, () => {}],
   ['setCullPairDelete', 'cullPairDelete', (_v, el) => el.checked, () => {}],
   ['setAutoUpdateCheck', 'autoUpdateCheck', (_v, el) => el.checked, () => {}],
+  ['setHoldZoom', 'holdZoom', (_v, el) => el.checked, () => {}],
   ['setExifOverlay', 'exifOverlay', (_v, el) => el.checked, () => syncReaderPhotoUi()],
   ['setHistogram', 'histogram', (_v, el) => el.checked, () => syncReaderPhotoUi()],
 ];

@@ -54,7 +54,7 @@ export const SETTING_DEFAULTS = {
   cullAutoAdvance: true, cullWriteXmp: true, cullPairDelete: true,
   exifOverlay: false, histogram: false,
   pluginNoticeRawDismissed: false, pluginNoticePdfDismissed: false,
-  autoUpdateCheck: true, convertDismissedPaths: [],
+  autoUpdateCheck: true, convertDismissedPaths: [], holdZoom: true,
   // LUT preview (page mode only, originals untouched): selected is
   // '' | 'preset:<id>' | 'file:<path>'; user .cube paths persist.
   lutEnabled: false, lutSelected: '', lutStrength: 100, lutUserFiles: [],

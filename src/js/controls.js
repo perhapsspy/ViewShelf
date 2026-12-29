@@ -29,7 +29,7 @@ import { closeCompare, compareKey, isCompareOpen, openCompare, rateCurrentPhoto,
    center 1/5 toggles the menu on click and drags the window
    when moved (inactive in fullscreen). Zoomed clicks never
    turn (they pan); drag vs click is the movement distance.
-   No click/dblclick zoom anymore: Ctrl+wheel, +/-, magnifier. */
+   No click/dblclick zoom: Ctrl+wheel, +/-, magnifier, hold. */
 export let sidePress = null;
 function clickTurnBlockedTarget(target) {
   return !target || !target.closest || !!target.closest(
@@ -60,7 +60,7 @@ els.readerView.addEventListener('pointerdown', (e) => {
 });
 els.readerView.addEventListener('pointermove', (e) => {
   const press = sidePress;
-  if (!press || press.zone !== 0 || press.windowDragStarted) return;
+  if (!press || press.zone !== 0 || press.windowDragStarted || zoom > 1) return;
   if (isFullscreen) return;
   if (Math.hypot(e.clientX - press.x, e.clientY - press.y) <= 6) return;
   press.windowDragStarted = true;

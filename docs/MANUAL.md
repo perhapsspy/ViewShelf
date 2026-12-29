@@ -222,7 +222,9 @@ scroll.
   width). There is no double-click zoom.
 - **Zoom**: `Ctrl+wheel`, `+`/`-`, or the magnifier (`G`).
   `Ctrl+wheel` zooms smoothly around the cursor, `+`/`-`
-  around the viewport center. Fit
+  around the viewport center. Holding the left button on the
+  page zooms to 2x until released (move while holding to pan;
+  can be turned off in settings). Fit
   modes are width (`8`) / screen (`9`·`1`) / original size
   (`0`, zoom reset), cycled with `A`. `Shift+R` rotates 90°.
 - **Vertical scroll**: click-drag to scroll with inertia on

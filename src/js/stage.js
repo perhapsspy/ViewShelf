@@ -93,7 +93,7 @@ function animateZoomTo(dx, dy) {
    crossing into zoom fetches/upgrades the visible pages. Anchor
    is client coords (Ctrl+wheel cursor); omitted = viewport
    center (+/- keys). Target pan keeps the anchor content fixed. */
-export function setZoomLevel(z, anchor) {
+export function setZoomLevel(z, anchor, opts) {
   const before = zoom;
   const next = Math.min(5, Math.max(1, z));
   const wrap = $('stageWrap').getBoundingClientRect();
@@ -112,7 +112,7 @@ export function setZoomLevel(z, anchor) {
   }
   setZoom(next);
   const percent = Math.round(zoom * 100);
-  if (zoom !== before && percent !== lastZoomToastPercent) {
+  if (!(opts && opts.quiet) && zoom !== before && percent !== lastZoomToastPercent) {
     lastZoomToastPercent = percent;
     toast(t('reader.zoom', { percent }));
   }
@@ -120,22 +120,83 @@ export function setZoomLevel(z, anchor) {
   animateZoomTo(dx, dy);
 }
 export let dragState = null;
+/* Hold-to-zoom: press and hold the left button on the page to
+   zoom in (2x, cursor-anchored, smooth), release to restore.
+   A short still press still turns the page / toggles the menu
+   (controls.js runs on pointerup before this document handler,
+   and zoom > 1 blocks the turn while held). Moving before the
+   hold fires cancels it, so center-drag window move and drag
+   gestures keep working; once zoomed, moving pans. Scroll mode,
+   text, magnifier, overlays (stageWrap only holds the stage)
+   and the holdZoom setting all opt out. */
+export const HOLD_ZOOM_MS = 250;
+export const HOLD_ZOOM_LEVEL = 2;
+let holdPress = null; // {x, y, timer, active}
+function cancelHoldPress(restore) {
+  if (!holdPress) return;
+  clearTimeout(holdPress.timer);
+  const wasActive = holdPress.active;
+  const at = { x: holdPress.x, y: holdPress.y };
+  holdPress = null;
+  if (restore && wasActive) setZoomLevel(1, at, { quiet: true });
+}
 $('stageWrap').addEventListener('pointerdown', (e) => {
-  if (view !== 'reader' || reader.mode !== 'book' || zoom <= 1) return;
-  settleZoomAnimToDisplay();
-  dragState = { x: e.clientX - pan.x, y: e.clientY - pan.y };
+  if (view !== 'reader' || !reader || reader.mode !== 'book') return;
+  if (e.button !== 0 || e.ctrlKey || e.metaKey || e.altKey) return;
+  if (zoom > 1) {
+    settleZoomAnimToDisplay();
+    dragState = { x: e.clientX - pan.x, y: e.clientY - pan.y };
+    return;
+  }
+  if (settings.holdZoom === false || settings.magnifier) return;
+  if (e.target && e.target.closest
+    && e.target.closest('.page-placeholder, #nextPageHint')) return;
+  cancelHoldPress(false);
+  const press = { x: e.clientX, y: e.clientY, timer: 0, active: false };
+  press.timer = setTimeout(() => {
+    if (holdPress !== press) return;
+    if (view !== 'reader' || !reader || reader.mode !== 'book' || zoom > 1) {
+      holdPress = null;
+      return;
+    }
+    press.active = true;
+    setZoomLevel(HOLD_ZOOM_LEVEL, { x: press.x, y: press.y }, { quiet: true });
+    dragState = { x: press.x - pan.x, y: press.y - pan.y };
+  }, HOLD_ZOOM_MS);
+  holdPress = press;
 });
 export let panRaf = null;
 document.addEventListener('pointermove', (e) => {
+  if (holdPress && !holdPress.active) {
+    if (Math.hypot(e.clientX - holdPress.x, e.clientY - holdPress.y) > 6) {
+      cancelHoldPress(false); // a drag, not a hold
+    } else {
+      holdPress.x = e.clientX;
+      holdPress.y = e.clientY;
+    }
+  } else if (holdPress && holdPress.active) {
+    holdPress.x = e.clientX;
+    holdPress.y = e.clientY;
+  }
   if (!dragState) return;
   setPan({ x: e.clientX - dragState.x, y: e.clientY - dragState.y });
   if (!panRaf) panRaf = requestAnimationFrame(() => { panRaf = null; applyZoom(); });
 });
-document.addEventListener('pointerup', () => { dragState = null; });
-document.addEventListener('pointercancel', () => { dragState = null; });
+document.addEventListener('pointerup', (e) => {
+  if (e.button !== 0) return;
+  dragState = null;
+  cancelHoldPress(true);
+});
+document.addEventListener('pointercancel', () => {
+  dragState = null;
+  cancelHoldPress(true);
+});
+if (typeof window !== 'undefined' && window.addEventListener) {
+  window.addEventListener('blur', () => { dragState = null; cancelHoldPress(true); });
+}
 /* No click/dblclick zoom (removed): a plain click turns the page
-   (controls.js, left/right half), so zoom is Ctrl+wheel, +/-, and
-   the magnifier only. A double click is two page turns. */
+   (controls.js, left/right half), so zoom is Ctrl+wheel, +/-, the
+   magnifier, and press-and-hold. A double click is two turns. */
 
 /* ---------- wheel ----------
    Page-mode wheel turns pages proportionally to spin (v2.5.0).

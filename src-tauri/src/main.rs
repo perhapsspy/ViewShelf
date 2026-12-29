@@ -103,6 +103,7 @@ fn default_settings() -> Value {
         "pluginNoticeRawDismissed": false,
         "pluginNoticePdfDismissed": false,
         "autoUpdateCheck": true,
+        "holdZoom": true,
         "convertDismissedPaths": [],
         // LUT preview (page mode only): selected is
         // "" | "preset:<id>" | "file:<path>".

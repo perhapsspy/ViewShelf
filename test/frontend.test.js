@@ -910,6 +910,62 @@ console.log('frontend.test.js: v1.6.0 static checks passed');
   state.hooks.upgradeVisiblePages = savedUpgrade;
   console.log('frontend.test.js: smooth zoom checks passed');
 
+  // Hold-to-zoom: press-and-hold zooms to 2x at the cursor,
+  // release restores; a drag before the hold cancels it; the
+  // setting turns it off.
+  {
+    const stageWrapEl = document.getElementById('stageWrap');
+    const fireStage = (type, x, y) => {
+      for (const fn of stageWrapEl._listeners[type] || []) {
+        fn({ button: 0, clientX: x, clientY: y, target: stageWrapEl });
+      }
+    };
+    const fireDoc = (type, x, y) => {
+      for (const fn of document._listeners[type] || []) {
+        fn({ button: 0, clientX: x, clientY: y, target: stageWrapEl });
+      }
+    };
+    const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+    const savedView = state.view;
+    const savedReader = state.reader;
+    const savedSettings = state.settings;
+    state.setView('reader');
+    state.setReaderState({ mode: 'book', page: 0, pages: [] });
+    state.setSettings({ ...savedSettings, holdZoom: true, magnifier: false });
+    state.setZoom(1); state.setPan({ x: 0, y: 0 }); stageMod.applyZoom();
+    fireStage('pointerdown', 1200, 450);
+    await wait(stageMod.HOLD_ZOOM_MS + 80);
+    assert.strictEqual(state.zoom, stageMod.HOLD_ZOOM_LEVEL, 'hold zooms in');
+    assert.deepStrictEqual(state.pan, { x: -400, y: 0 }, 'hold anchors on cursor');
+    fireDoc('pointermove', 1100, 450); // pan while held
+    assert.strictEqual(state.pan.x, -500, 'move pans while held');
+    fireDoc('pointerup', 1100, 450);
+    assert.strictEqual(state.zoom, 1, 'release restores zoom');
+    assert.deepStrictEqual(state.pan, { x: 0, y: 0 }, 'release restores pan');
+    // Drag before the hold fires: no zoom (window-drag/drag path).
+    fireStage('pointerdown', 800, 450);
+    fireDoc('pointermove', 900, 450);
+    await wait(stageMod.HOLD_ZOOM_MS + 80);
+    assert.strictEqual(state.zoom, 1, 'drag cancels hold zoom');
+    fireDoc('pointerup', 900, 450);
+    // Short press: no zoom, click-turn path untouched.
+    fireStage('pointerdown', 1200, 450);
+    fireDoc('pointerup', 1200, 450);
+    await wait(stageMod.HOLD_ZOOM_MS + 80);
+    assert.strictEqual(state.zoom, 1, 'short press does not zoom');
+    // Setting off.
+    state.setSettings({ ...savedSettings, holdZoom: false, magnifier: false });
+    fireStage('pointerdown', 1200, 450);
+    await wait(stageMod.HOLD_ZOOM_MS + 80);
+    assert.strictEqual(state.zoom, 1, 'holdZoom off disables');
+    fireDoc('pointerup', 1200, 450);
+    state.setSettings(savedSettings);
+    state.setView(savedView);
+    state.setReaderState(savedReader);
+    state.setZoom(1); state.setPan({ x: 0, y: 0 }); stageMod.applyZoom();
+    console.log('frontend.test.js: hold zoom checks passed');
+  }
+
   // Library virtualization: 5000 items, bounded DOM, window shifts.
   const items = Array.from({ length: 5000 }, (_, i) => ({
     id: `id${i}`, name: `책 ${i}`, fileName: `책 ${i}.zip`,
