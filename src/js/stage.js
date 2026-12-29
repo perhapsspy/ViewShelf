@@ -12,25 +12,117 @@ import { relayoutWebtoon } from './webtoon.js';
 // </imports>
 
 /* ---------- zoom / pan ---------- */
-export function applyZoom() {
+/* Smooth zoom: state zoom/pan are the target; the stage renders
+   display values that ease toward them (rAF exponential approach,
+   log-space scale so zoom in/out feel symmetric, ~70ms time
+   constant). Ctrl+wheel anchors on the cursor, +/- on the
+   viewport center: the content point under the anchor stays put
+   through the whole animation, phone-style. Only setZoomLevel
+   animates; applyZoom() snaps, so page turns, drag pan, wheel
+   pan, rotation and renders stay instant and 1:1. */
+let displayZoom = 1;
+let displayPan = { x: 0, y: 0 };
+let zoomAnim = null;
+let lastZoomToastPercent = 100;
+function renderZoomTransform() {
   // Identity transform still forces a compositing layer over a huge
   // original-size image; clear it entirely when unzoomed.
-  els.bookStage.style.transform = (zoom === 1 && pan.x === 0 && pan.y === 0 && rotation === 0)
-    ? '' : `translate(${pan.x}px, ${pan.y}px) scale(${zoom}) rotate(${rotation}deg)`;
+  els.bookStage.style.transform = (displayZoom === 1 && displayPan.x === 0 && displayPan.y === 0 && rotation === 0)
+    ? '' : `translate(${displayPan.x}px, ${displayPan.y}px) scale(${displayZoom}) rotate(${rotation}deg)`;
+}
+export function applyZoom() {
+  if (zoomAnim) { cancelAnimationFrame(zoomAnim.raf); zoomAnim = null; }
+  displayZoom = zoom;
+  displayPan = { x: pan.x, y: pan.y };
+  renderZoomTransform();
+}
+/* Grabbing/wheel-panning mid-animation: adopt the displayed
+   values as the target so the page does not jump to the old
+   zoom target under the hand. */
+function settleZoomAnimToDisplay() {
+  if (!zoomAnim) return;
+  cancelAnimationFrame(zoomAnim.raf);
+  zoomAnim = null;
+  setZoom(displayZoom);
+  setPan({ x: displayPan.x, y: displayPan.y });
+}
+function animateZoomTo(dx, dy) {
+  const reduced = typeof matchMedia === 'function'
+    && matchMedia('(prefers-reduced-motion: reduce)').matches;
+  if (reduced) { applyZoom(); return; }
+  // Content point under the anchor, in unscaled stage coords:
+  // screen offset d = pan + zoom * q at every animation frame.
+  const qx = (dx - displayPan.x) / displayZoom;
+  const qy = (dy - displayPan.y) / displayZoom;
+  // Residual eased in by progress so the last frame lands exactly
+  // on the target pan (zooming out to 1 must end at pan 0, which
+  // the pure anchor path would miss).
+  const rx = pan.x - (dx - qx * zoom);
+  const ry = pan.y - (dy - qy * zoom);
+  const startLog = Math.log(displayZoom);
+  const totalLog = Math.log(zoom) - startLog;
+  if (zoomAnim) cancelAnimationFrame(zoomAnim.raf);
+  zoomAnim = { raf: 0, last: performance.now() };
+  const step = (now) => {
+    if (!zoomAnim) return;
+    const dt = Math.min(50, Math.max(0, now - zoomAnim.last));
+    zoomAnim.last = now;
+    const k = 1 - Math.exp(-dt / 70);
+    const curLog = Math.log(displayZoom);
+    let nextLog = curLog + (Math.log(zoom) - curLog) * k;
+    const done = Math.abs(Math.log(zoom) - nextLog) < 0.0015;
+    if (done) nextLog = Math.log(zoom);
+    displayZoom = Math.exp(nextLog);
+    const f = totalLog !== 0
+      ? Math.min(1, Math.max(0, (nextLog - startLog) / totalLog)) : 1;
+    displayPan = {
+      x: dx - qx * displayZoom + rx * f,
+      y: dy - qy * displayZoom + ry * f,
+    };
+    if (done) {
+      zoomAnim = null;
+      displayZoom = zoom;
+      displayPan = { x: pan.x, y: pan.y };
+    }
+    renderZoomTransform();
+    if (!done) zoomAnim.raf = requestAnimationFrame(step);
+  };
+  zoomAnim.raf = requestAnimationFrame(step);
 }
 /* Single zoom entry point: zoom > 1 needs the original variant, so
-   crossing into zoom fetches/upgrades the visible pages. */
-export function setZoomLevel(z) {
+   crossing into zoom fetches/upgrades the visible pages. Anchor
+   is client coords (Ctrl+wheel cursor); omitted = viewport
+   center (+/- keys). Target pan keeps the anchor content fixed. */
+export function setZoomLevel(z, anchor) {
   const before = zoom;
-  setZoom(Math.min(5, Math.max(1, z)));
-  if (zoom !== before) toast(t('reader.zoom', { percent: Math.round(zoom * 100) }));
-  if (zoom === 1) setPan({ x: 0, y: 0 });
-  applyZoom();
+  const next = Math.min(5, Math.max(1, z));
+  const wrap = $('stageWrap').getBoundingClientRect();
+  const cx = wrap.left + wrap.width / 2;
+  const cy = wrap.top + wrap.height / 2;
+  const dx = (anchor ? anchor.x : cx) - cx;
+  const dy = (anchor ? anchor.y : cy) - cy;
+  if (next === 1) {
+    setPan({ x: 0, y: 0 });
+  } else if (next !== before) {
+    const ratio = next / before;
+    setPan({
+      x: dx - ratio * (dx - pan.x),
+      y: dy - ratio * (dy - pan.y),
+    });
+  }
+  setZoom(next);
+  const percent = Math.round(zoom * 100);
+  if (zoom !== before && percent !== lastZoomToastPercent) {
+    lastZoomToastPercent = percent;
+    toast(t('reader.zoom', { percent }));
+  }
   if (zoom > 1 && hooks.upgradeVisiblePages) hooks.upgradeVisiblePages();
+  animateZoomTo(dx, dy);
 }
 export let dragState = null;
 $('stageWrap').addEventListener('pointerdown', (e) => {
   if (view !== 'reader' || reader.mode !== 'book' || zoom <= 1) return;
+  settleZoomAnimToDisplay();
   dragState = { x: e.clientX - pan.x, y: e.clientY - pan.y };
 });
 export let panRaf = null;
@@ -220,7 +312,13 @@ els.readerView.addEventListener('wheel', (e) => {
         if (effectiveValue('trimMargins')) reapplyTrim();
       }, 120);
     } else {
-      setZoomLevel(zoom + (e.deltaY < 0 ? 0.2 : -0.2));
+      // Proportional zoom anchored on the cursor: a mouse notch
+      // (120px) is x1.2, trackpad pinch trickle scales smoothly
+      // instead of jumping a fixed step per event.
+      const delta = Math.max(-300, Math.min(300,
+        wheelDeltaPx(e, window.innerHeight || 600)));
+      setZoomLevel(zoom * Math.exp(-delta * 0.0015),
+        { x: e.clientX, y: e.clientY });
     }
     return;
   }
@@ -239,6 +337,7 @@ els.readerView.addEventListener('wheel', (e) => {
     // page (which also reset zoom). Shift+wheel pans sideways.
     e.preventDefault();
     hideUi();
+    settleZoomAnimToDisplay();
     const delta = wheelDeltaPx(e, window.innerHeight || 600);
     if (e.shiftKey || Math.abs(e.deltaX) > Math.abs(e.deltaY)) {
       setPan({ x: pan.x - (e.deltaX || delta), y: pan.y });

@@ -786,9 +786,9 @@ document.addEventListener('keydown', (e) => {
     case '[': hideUi(); goVolume(-1); break;
     case ']': hideUi(); goVolume(1); break;
     case '+': case '=':
-      setZoomLevel(zoom + 0.25); break;
+      setZoomLevel(zoom * 1.25); break;
     case '-': case '_':
-      setZoomLevel(zoom - 0.25); break;
+      setZoomLevel(zoom / 1.25); break;
     default:
       switch (e.key.toLowerCase()) {
         case 'm': if (!modeKeysHidden) els.modeBtn.click(); break;

@@ -867,6 +867,48 @@ console.log('frontend.test.js: v1.6.0 static checks passed');
   const pages = await import('../src/js/pages.js');
   const webtoon = await import('../src/js/webtoon.js');
 
+  // Smooth zoom: Ctrl+wheel-style anchored zoom eases the display
+  // transform toward the target, keeping the anchor content fixed
+  // (stage is 1600x900, center 800/450; anchor dx=400, zoom 1->2
+  // must land at pan -400). applyZoom snaps instantly.
+  const stageMod = await import('../src/js/stage.js');
+  const savedUpgrade = state.hooks.upgradeVisiblePages;
+  state.hooks.upgradeVisiblePages = null;
+  state.setZoom(1); state.setPan({ x: 0, y: 0 }); state.setRotation(0);
+  stageMod.applyZoom();
+  const bookStageEl = document.getElementById('bookStage');
+  assert.strictEqual(bookStageEl.style.transform, '', 'unzoomed: no transform');
+  stageMod.setZoomLevel(2, { x: 1200, y: 450 });
+  assert.strictEqual(state.zoom, 2, 'zoom target set immediately');
+  assert.deepStrictEqual(state.pan, { x: -400, y: 0 }, 'anchor target pan');
+  await tick();
+  const mid = /translate\((-?[\d.]+)px, (-?[\d.]+)px\) scale\(([\d.]+)\)/
+    .exec(bookStageEl.style.transform);
+  assert.ok(mid, `mid-animation transform: ${bookStageEl.style.transform}`);
+  const midScale = Number(mid[3]);
+  assert.ok(midScale > 1 && midScale < 2, `easing, not jumped: ${midScale}`);
+  assert.ok(Math.abs(Number(mid[1]) - (400 - 400 * midScale)) < 1,
+    'anchor content fixed mid-animation');
+  for (let i = 0; i < 40
+      && !bookStageEl.style.transform.includes('scale(2)'); i += 1) {
+    await tick();
+  }
+  assert.strictEqual(bookStageEl.style.transform,
+    'translate(-400px, 0px) scale(2) rotate(0deg)', 'lands exactly on target');
+  stageMod.setZoomLevel(3); // center anchor, then snap
+  stageMod.applyZoom();
+  assert.strictEqual(bookStageEl.style.transform,
+    'translate(-600px, 0px) scale(3) rotate(0deg)', 'applyZoom snaps');
+  stageMod.setZoomLevel(1, { x: 1200, y: 450 });
+  for (let i = 0; i < 40 && bookStageEl.style.transform !== ''; i += 1) {
+    await tick();
+  }
+  assert.strictEqual(bookStageEl.style.transform, '',
+    'zoom out to 1 clears transform and pan');
+  assert.deepStrictEqual(state.pan, { x: 0, y: 0 });
+  state.hooks.upgradeVisiblePages = savedUpgrade;
+  console.log('frontend.test.js: smooth zoom checks passed');
+
   // Library virtualization: 5000 items, bounded DOM, window shifts.
   const items = Array.from({ length: 5000 }, (_, i) => ({
     id: `id${i}`, name: `책 ${i}`, fileName: `책 ${i}.zip`,
