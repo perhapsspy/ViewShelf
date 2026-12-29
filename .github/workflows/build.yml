@@ -35,12 +35,15 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
-      - name: Frontend tests
-        run: |
-          node test/core.test.js &
-          node test/frontend.test.js &
-          wait -n || exit 1
-          wait
+      # release_check runs both test files AND verifies every
+      # expected "passed" group log appeared. Exit code alone
+      # missed a silent stop (async test awaiting a promise that
+      # never settles -> Node exits 0, later groups never run)
+      # that hid 8 frontend groups through v2.9.6.
+      # --ci skips the local portable-zip check (no built zip
+      # in a fresh checkout); version/notes/syntax checks run.
+      - name: Release checks (tests + all groups ran)
+        run: python3 scripts/release_check.py --ci
 
   build:
     # PRs get the fast test job only; the Windows build is for
