@@ -21,7 +21,7 @@
 //! - Network happens ONLY inside download_plugin(), which the UI
 //!   calls from an explicit user click. Fixed HTTPS URLs under the
 //!   official repo's latest release; a native HTTPS client
-//!   (ureq+rustls, no subprocess, no console window) does the
+//!   (ureq+native-tls, no subprocess, no console window) does the
 //!   transfer with size/time caps; the zip is unpacked
 //!   with the embedded 7-Zip into a staging dir, the DLL hash is
 //!   verified against viewshelf-plugins.json from the same
@@ -596,6 +596,31 @@ pub struct PluginDownloadResult {
     pub version: String,
 }
 
+/// HTTPS agent for update/plugin downloads.
+///
+/// The TLS provider MUST be set explicitly: ureq defaults to
+/// Rustls, but this build only enables native-tls (Schannel on
+/// Windows), so the default made every HTTPS request fail
+/// before touching the network ("provider Rustls requires
+/// feature: rustls") — update check and plugin downloads were
+/// dead from v2.9.2 to v2.9.6. Root certs must also be
+/// PlatformVerifier: the WebPki default needs the
+/// native-tls-webpki-roots feature, which is not enabled.
+fn download_agent() -> ureq::Agent {
+    let config = ureq::Agent::config_builder()
+        .https_only(true)
+        .max_redirects(5)
+        .timeout_global(Some(std::time::Duration::from_secs(180)))
+        .tls_config(
+            ureq::tls::TlsConfig::builder()
+                .provider(ureq::tls::TlsProvider::NativeTls)
+                .root_certs(ureq::tls::RootCerts::PlatformVerifier)
+                .build(),
+        )
+        .build();
+    ureq::Agent::new_with_config(config)
+}
+
 fn http_download(url: &str, dest: &Path, max_bytes: u64) -> Result<(), String> {
     // Native HTTPS (ureq + OS TLS: Schannel on Windows): no
     // subprocess, so no console window can flash on Windows. Fixed URL from the caller,
@@ -603,12 +628,7 @@ fn http_download(url: &str, dest: &Path, max_bytes: u64) -> Result<(), String> {
     // A 404 means the release asset does not exist yet; report
     // that distinctly so the UI can say so instead of blaming
     // the network.
-    let config = ureq::Agent::config_builder()
-        .https_only(true)
-        .max_redirects(5)
-        .timeout_global(Some(std::time::Duration::from_secs(180)))
-        .build();
-    let agent = ureq::Agent::new_with_config(config);
+    let agent = download_agent();
     let mut response = match agent.get(url).call() {
         Ok(r) => r,
         Err(ureq::Error::StatusCode(404)) => {
@@ -1029,7 +1049,20 @@ pub fn confirm_update_start() {
 
 #[cfg(test)]
 mod update_tests {
-    use super::version_newer;
+    use super::{download_agent, version_newer};
+    #[test]
+    fn download_agent_uses_native_tls() {
+        // Regression: ureq defaults to the Rustls provider, which
+        // this build does not enable; without an explicit
+        // NativeTls + PlatformVerifier config every update/plugin
+        // HTTPS request fails before the network (v2.9.2-v2.9.6).
+        let tls = download_agent().config().tls_config().clone();
+        assert_eq!(tls.provider(), ureq::tls::TlsProvider::NativeTls);
+        assert!(matches!(
+            tls.root_certs(),
+            ureq::tls::RootCerts::PlatformVerifier
+        ));
+    }
     #[test]
     fn version_compare() {
         assert!(version_newer("2.8.4", "2.8.3"));

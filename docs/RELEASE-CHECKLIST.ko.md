@@ -20,6 +20,11 @@
   - 로컬 포터블 zip 해시 = update.json, zip 무결성, exe 포함
 - [ ] qa 백엔드 테스트: `cargo test --manifest-path qa/Cargo.toml`
   전체 통과, 통과 개수 기록 (개수가 줄면 이유 확인)
+- [ ] 다운로드 TLS 설정 회귀 테스트 통과 (qa 테스트에 포함).
+  ureq 기본 제공자는 Rustls라, native-tls 빌드에서 제공자·
+  루트 인증서를 명시하지 않으면 업데이트/플러그인 HTTPS가
+  전부 실패한다 (v2.9.2-v2.9.6에서 실제 발생). qa의 ureq
+  feature가 배포(src-tauri)와 같은지도 확인
 - [ ] 워크플로 YAML 파싱 (프론트 테스트에 포함됨을 확인)
 
 ## 2. 변경 범위·회귀 리뷰 (발행 전)
