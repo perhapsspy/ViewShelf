@@ -32,6 +32,32 @@ assert.deepStrictEqual(
   { tags: ['작가', '장르'], title: '제목 2' },
 );
 assert.deepStrictEqual(parseNameTags('【작가】제목'), { tags: ['작가'], title: '제목' });
+// Balanced brackets inside a tag, with or without a space before them.
+assert.deepStrictEqual(
+  parseNameTags('[xxx(yyx)] xxxx'),
+  { tags: ['xxx(yyx)'], title: 'xxxx' },
+);
+assert.deepStrictEqual(
+  parseNameTags('[xxx (yyy)] xxxx'),
+  { tags: ['xxx (yyy)'], title: 'xxxx' },
+);
+assert.deepStrictEqual(
+  parseNameTags('(xxx[yyy]) 제목'),
+  { tags: ['xxx[yyy]'], title: '제목' },
+);
+assert.deepStrictEqual(
+  parseNameTags('[xxx (yyy)][장르] 제목'),
+  { tags: ['xxx (yyy)', '장르'], title: '제목' },
+);
+// Unbalanced/mismatched inner brackets, or no title after: not a tag.
+assert.deepStrictEqual(
+  parseNameTags('[xxx(yyy] 제목'),
+  { tags: [], title: '[xxx(yyy] 제목' },
+);
+assert.deepStrictEqual(
+  parseNameTags('[xxx (yyy)]'),
+  { tags: [], title: '[xxx (yyy)]' },
+);
 assert.deepStrictEqual(parseNameTags('[작가]'), { tags: [], title: '[작가]' });
 assert.deepStrictEqual(parseNameTags('제목 [부제]'), { tags: [], title: '제목 [부제]' });
 

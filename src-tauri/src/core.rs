@@ -325,6 +325,36 @@ pub fn natural_path_compare(a: &str, b: &str) -> Ordering {
     pa.len().cmp(&pb.len())
 }
 
+/// Byte index of the bracket closing the leading tag group, or None.
+/// Brackets inside the group are fine when balanced: "[xxx(yyx)] 제목"
+/// and "[xxx (yyy)] 제목" both count. Unbalanced or mismatched
+/// brackets ("[xxx(yyy] 제목") return None. Mirrors tagGroupEnd in
+/// src/core.js.
+fn tag_group_end(rest: &str) -> Option<usize> {
+    let mut stack: Vec<char> = Vec::new();
+    for (i, ch) in rest.char_indices() {
+        match ch {
+            '[' => stack.push(']'),
+            '(' => stack.push(')'),
+            '【' => stack.push('】'),
+            ']' | ')' | '】' => {
+                if stack.pop() != Some(ch) {
+                    return None;
+                }
+                if stack.is_empty() {
+                    return Some(i);
+                }
+            }
+            _ => {
+                if stack.is_empty() {
+                    return None;
+                }
+            }
+        }
+    }
+    None
+}
+
 /// Parse leading bracket tags: "[작가] 제목", "(작가) 제목",
 /// "[작가][장르] 제목", "【작가】 제목". Returns (tags, title).
 /// A bracket group only counts as a tag when a non-empty title follows,
@@ -333,20 +363,14 @@ pub fn parse_name_tags(name: &str) -> (Vec<String>, String) {
     let mut tags = Vec::new();
     let mut rest = name.trim();
     loop {
-        let mut chars = rest.chars();
-        let Some(open) = chars.next() else { break };
-        let close = match open {
-            '[' => ']',
-            '(' => ')',
-            '【' => '】',
-            _ => break,
-        };
-        let Some(end) = rest.find(close) else { break };
-        let Some(inner) = rest.get(open.len_utf8()..end).map(str::trim) else { break };
-        let Some(after) = rest.get(end + close.len_utf8()..).map(str::trim_start) else {
+        let Some(end) = tag_group_end(rest) else { break };
+        let open_len = rest.chars().next().map(char::len_utf8).unwrap_or(0);
+        let close_len = rest[end..].chars().next().map(char::len_utf8).unwrap_or(0);
+        let Some(inner) = rest.get(open_len..end).map(str::trim) else { break };
+        let Some(after) = rest.get(end + close_len..).map(str::trim_start) else {
             break;
         };
-        if inner.is_empty() || after.is_empty() || inner.contains(['[', '(', '【']) {
+        if inner.is_empty() || after.is_empty() {
             break;
         }
         tags.push(inner.to_string());
@@ -1113,6 +1137,35 @@ mod tests {
         assert_eq!(
             parse_name_tags("【작가】제목"),
             (vec!["작가".to_string()], "제목".to_string())
+        );
+        // Balanced brackets inside a tag, with or without a space.
+        assert_eq!(
+            parse_name_tags("[xxx(yyx)] xxxx"),
+            (vec!["xxx(yyx)".to_string()], "xxxx".to_string())
+        );
+        assert_eq!(
+            parse_name_tags("[xxx (yyy)] xxxx"),
+            (vec!["xxx (yyy)".to_string()], "xxxx".to_string())
+        );
+        assert_eq!(
+            parse_name_tags("(xxx[yyy]) 제목"),
+            (vec!["xxx[yyy]".to_string()], "제목".to_string())
+        );
+        assert_eq!(
+            parse_name_tags("[xxx (yyy)][장르] 제목"),
+            (
+                vec!["xxx (yyy)".to_string(), "장르".to_string()],
+                "제목".to_string()
+            )
+        );
+        // Unbalanced inner brackets, or no title after: not a tag.
+        assert_eq!(
+            parse_name_tags("[xxx(yyy] 제목"),
+            (vec![], "[xxx(yyy] 제목".to_string())
+        );
+        assert_eq!(
+            parse_name_tags("[xxx (yyy)]"),
+            (vec![], "[xxx (yyy)]".to_string())
         );
         // No title after the bracket, or bracket not at the front: not a tag.
         assert_eq!(parse_name_tags("[작가]"), (vec![], "[작가]".to_string()));

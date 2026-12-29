@@ -82,19 +82,35 @@ function naturalCompare(a, b) {
 }
 
 /* "[작가][장르] 제목" -> { tags: ["작가", "장르"], title: "제목" }.
-   Only counts when a non-empty title follows the brackets. */
+   Only counts when a non-empty title follows the brackets.
+   Brackets inside a tag are fine when balanced: "[xxx(yyx)] 제목"
+   and "[xxx (yyy)] 제목" both tag "xxx(yyx)" / "xxx (yyy)".
+   Unbalanced or mismatched brackets ("[xxx(yyy] 제목") are not a tag. */
+const TAG_BRACKETS = { '[': ']', '(': ')', '【': '】' };
+function tagGroupEnd(rest) {
+  const close = TAG_BRACKETS[rest[0]];
+  if (!close) return -1;
+  const stack = [close];
+  for (let i = 1; i < rest.length; i += 1) {
+    const ch = rest[i];
+    if (TAG_BRACKETS[ch]) {
+      stack.push(TAG_BRACKETS[ch]);
+    } else if (ch === ']' || ch === ')' || ch === '】') {
+      if (stack.pop() !== ch) return -1;
+      if (!stack.length) return i;
+    }
+  }
+  return -1;
+}
 function parseNameTags(name) {
   const tags = [];
   let rest = String(name).trim();
   for (;;) {
-    const open = rest[0];
-    const close = { '[': ']', '(': ')', '【': '】' }[open];
-    if (!close) break;
-    const end = rest.indexOf(close);
+    const end = tagGroupEnd(rest);
     if (end < 0) break;
-    const inner = rest.slice(open.length, end).trim();
-    const after = rest.slice(end + close.length).trimStart();
-    if (!inner || !after || /[[(【]/.test(inner)) break;
+    const inner = rest.slice(1, end).trim();
+    const after = rest.slice(end + 1).trimStart();
+    if (!inner || !after) break;
     tags.push(inner);
     rest = after;
   }
