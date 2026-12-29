@@ -763,6 +763,7 @@ console.log('frontend.test.js: v1.6.0 static checks passed');
       f._isFragment = true;
       return f;
     },
+    querySelector() { return null; },
     querySelectorAll() { return []; },
     _listeners: {},
     addEventListener(type, fn) { (this._listeners[type] ||= []).push(fn); },
@@ -1506,9 +1507,25 @@ console.log('frontend.test.js: v1.6.0 backend index tests passed');
     scanning: false });
   library.renderLibrary({ resetScroll: true });
 
-  // Undeletable kinds toast instead of prompting.
-  assert.strictEqual(await deleteMod.requestDelete(
+  // Archive chapters delete the whole outer file (v2.8.5), so
+  // they prompt like any deletable kind; cancelling deletes
+  // nothing. (This used to toast "undeletable" and the await
+  // here silently stopped the whole suite when it changed.)
+  const deleteCallsBefore = deleteCalls.length;
+  pending = deleteMod.requestDelete(
     [{ id: 'ch1', name: 'ch', kind: 'archive-chapter', path: 'C:\\lib\\a.zip' }],
+    false, 'library');
+  await tick();
+  assert.ok(!document.getElementById('deleteOverlay').classList.contains('hidden'),
+    'archive-chapter delete prompts for the outer file');
+  document.getElementById('deleteCancelBtn').click();
+  assert.strictEqual(await pending, false, 'cancelled chapter delete');
+  assert.strictEqual(deleteCalls.length, deleteCallsBefore,
+    'cancel deletes nothing');
+
+  // Truly undeletable kinds toast instead of prompting.
+  assert.strictEqual(await deleteMod.requestDelete(
+    [{ id: 'self1', name: 'self', kind: 'folder-self', path: 'C:\\lib' }],
     false, 'library'), false);
   assert.ok(document.getElementById('toast').textContent.includes('삭제 불가'));
 
@@ -1518,7 +1535,7 @@ console.log('frontend.test.js: v1.6.0 backend index tests passed');
   const menuLabels = document.getElementById('itemContextMenu').children
     .map((c) => c.textContent);
   assert.deepStrictEqual(menuLabels,
-    ['열기', '이름 편집', '패턴 일괄 변경', '삭제', '영구 삭제', '탐색기에서 위치 열기']);
+    ['열기', '이름 편집', '패턴 일괄 변경', '삭제', '영구 삭제', '썸네일 다시 만들기', '탐색기에서 위치 열기']);
   deleteMod.closeContextMenu();
   console.log('frontend.test.js: v2.0.0 selection/delete tests passed');
 
@@ -2519,6 +2536,8 @@ console.log('frontend.test.js: v1.6.0 backend index tests passed');
   assert.ok(workflow.includes('body_path: releases/notes.md')
     && workflow.includes('docs/releases/${GITHUB_REF_NAME}.md'),
     'release body comes from docs/releases/<tag>.md');
+  assert.ok(workflow.includes('python3 scripts/release_check.py --ci'),
+    'CI verifies every test group actually ran, not just exit 0');
   // Indentation sanity: no tabs, every indent a multiple of 2.
   for (const [i, line] of workflow.split('\n').entries()) {
     assert.ok(!line.includes('\t'), `workflow tab at line ${i + 1}`);
