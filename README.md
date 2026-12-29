@@ -10,6 +10,9 @@
 
 **[⬇ Download](https://github.com/perhapsspy/ViewShelf/releases/latest)** · [Manual](docs/MANUAL.md) · [FAQ](docs/FAQ.md)
 
+> [!WARNING]
+> **Update notice for v2.9.2 to v2.9.6:** Auto-update checks and in-app plugin downloads do not work in those versions. Download [v2.9.7](https://github.com/perhapsspy/ViewShelf/releases/tag/v2.9.7) manually and replace the existing exe. Both work again from v2.9.7.
+
 <a href="https://www.buymeacoffee.com/perhapsspy" target="_blank"><img src="https://cdn.buymeacoffee.com/buttons/v2/default-yellow.png" alt="Buy Me A Coffee" style="height: 60px !important;width: 217px !important;" ></a>
 
 Free and open source. A coffee is appreciated if it helps.
