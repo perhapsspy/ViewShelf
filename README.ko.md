@@ -10,6 +10,9 @@
 
 **[⬇ 다운로드](https://github.com/perhapsspy/ViewShelf/releases/latest)** · [사용 설명서](docs/MANUAL.ko.md) · [Q&A](docs/FAQ.ko.md)
 
+> [!WARNING]
+> **v2.9.2부터 v2.9.6까지 업데이트 안내:** 해당 버전에서는 자동 업데이트 확인과 앱 안 플러그인 다운로드가 동작하지 않습니다. [v2.9.7](https://github.com/perhapsspy/ViewShelf/releases/tag/v2.9.7)을 직접 받아 기존 exe를 교체해 주세요. v2.9.7부터는 자동 업데이트와 플러그인 다운로드가 정상 동작합니다.
+
 <a href="https://www.buymeacoffee.com/perhapsspy" target="_blank"><img src="https://cdn.buymeacoffee.com/buttons/v2/default-yellow.png" alt="Buy Me A Coffee" style="height: 60px !important;width: 217px !important;" ></a>
 
 무료 오픈소스. 쓸모 있었다면 커피 한 잔 후원 가능.
