@@ -57,9 +57,10 @@ jobs:
             qa/target
           key: qa-test-${{ hashFiles('qa/Cargo.lock') }}
       - name: Backend tests (qa, incl. TLS regression)
-        # --test-threads=2: cover tests share thumbnail timing and
-        # flake under full parallelism (seen locally 2026-12-29).
-        run: cargo test --manifest-path qa/Cargo.toml --locked -- --test-threads=2
+        # --test-threads=1: backend tests share the global thumb
+        # DB (init/shutdown per test) and flake under parallelism
+        # (cover_progressive... failed locally and in CI 2026-12-29).
+        run: cargo test --manifest-path qa/Cargo.toml --locked -- --test-threads=1
 
   build:
     # PRs get the fast test job only; the Windows build is for
